@@ -272,6 +272,8 @@ export function App() {
           theme={settings.theme}
           typography={settings.typography}
           pollinationsApiKey={settings.pollinationsApiKey}
+          promptProvider={settings.promptProvider}
+          promptApiKey={settings.promptApiKey}
           onThemeChange={(theme) => void handleUpdateSettings({ theme })}
           onTypographyChange={handleUpdateTypography}
           onBookUpdated={handleBookUpdated}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, FolderX, KeyRound, ShieldCheck, X } from 'lucide-react';
-import type { AppSettings, ReaderTheme } from '../types';
+import { Check, FolderX, KeyRound, ShieldCheck, Wand2, X } from 'lucide-react';
+import type { AppSettings, PromptProvider, ReaderTheme } from '../types';
 
 interface SettingsDrawerProps {
   settings: AppSettings;
@@ -26,11 +26,20 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [apiKey, setApiKey] = useState(settings.pollinationsApiKey);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [promptProvider, setPromptProvider] = useState<PromptProvider>(settings.promptProvider);
+  const [promptKey, setPromptKey] = useState(settings.promptApiKey);
+  const [promptSavedNotice, setPromptSavedNotice] = useState(false);
 
   const handleSaveKey = async () => {
     await onUpdateSettings({ pollinationsApiKey: apiKey.trim() });
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleSavePromptDirector = async () => {
+    await onUpdateSettings({ promptProvider, promptApiKey: promptKey.trim() });
+    setPromptSavedNotice(true);
+    window.setTimeout(() => setPromptSavedNotice(false), 1800);
   };
 
   return (
@@ -126,6 +135,53 @@ export function SettingsDrawer({
               >
                 {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
                 <span>{savedNotice ? 'Saved' : 'Save'}</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Optional 1-Click Prompt Director Key (Gemini / Groq free tiers) */}
+          <section className="space-y-2.5 border-t border-paper-hairline pt-5">
+            <div className="flex items-center gap-2">
+              <Wand2 className="h-3.5 w-3.5 text-paper-accent" />
+              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                Optional · Prompt Director Key
+              </h3>
+            </div>
+            <p className="text-xs leading-relaxed text-paper-muted">
+              Powers the 1-click Director Enhance button with a free Gemini or Groq API key for richer visual prompts. Without a key, FrameRead uses keyless Pollinations text and offline synthesis automatically.
+            </p>
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
+              {(['gemini', 'groq'] as const).map((prov) => (
+                <button
+                  key={prov}
+                  type="button"
+                  onClick={() => setPromptProvider(prov)}
+                  className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                    promptProvider === prov
+                      ? 'bg-paper-bg text-paper-ink shadow-sm'
+                      : 'text-paper-muted hover:text-paper-ink'
+                  }`}
+                >
+                  {prov === 'gemini' ? 'Gemini (Free Tier)' : 'Groq (Free Tier)'}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={promptKey}
+                onChange={(e) => setPromptKey(e.target.value)}
+                placeholder={promptProvider === 'gemini' ? 'AIza... (optional)' : 'gsk_... (optional)'}
+                autoComplete="off"
+                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSavePromptDirector()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3.5 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+              >
+                {promptSavedNotice ? <Check className="h-3.5 w-3.5" /> : null}
+                <span>{promptSavedNotice ? 'Saved' : 'Save'}</span>
               </button>
             </div>
           </section>

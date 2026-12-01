@@ -79,6 +79,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     columnWidth: 68,
   },
   pollinationsApiKey: '',
+  promptProvider: 'gemini',
+  promptApiKey: '',
   starterSeeded: false,
 };
 
@@ -324,6 +326,8 @@ export async function getSettings(): Promise<AppSettings> {
       ...(saved.typography ?? {}),
     },
     pollinationsApiKey: saved.pollinationsApiKey ?? '',
+    promptProvider: saved.promptProvider ?? DEFAULT_SETTINGS.promptProvider,
+    promptApiKey: saved.promptApiKey ?? '',
     starterSeeded: saved.starterSeeded ?? false,
   };
 }

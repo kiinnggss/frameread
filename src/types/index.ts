@@ -11,10 +11,14 @@ export interface TypographySettings {
   columnWidth: number; // 62 - 75 ch
 }
 
+export type PromptProvider = 'gemini' | 'groq';
+
 export interface AppSettings {
   theme: ReaderTheme;
   typography: TypographySettings;
   pollinationsApiKey: string;
+  promptProvider: PromptProvider;
+  promptApiKey: string;
   starterSeeded: boolean;
 }
 
@@ -86,6 +90,8 @@ export type VisualSource = 'pollinations' | 'pollinations-byok' | 'aihorde' | 'w
 export interface PinnedSceneRecord {
   id: string;
   bookId: string;
+  label?: string;
+  visualSummary?: string;
   quote: string;
   prompt: string;
   category: SceneCategory;

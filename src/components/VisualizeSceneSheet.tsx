@@ -18,17 +18,32 @@ import {
   VISUAL_STYLES,
   analyzeSceneExcerpt,
   compressImageForOfflinePin,
+  enhanceScenePromptWithDirector,
   generateSceneVisual,
+  getBookVisualMemory,
+  inferBookWorldCue,
   searchWikimediaReferences,
   type GeneratedVisualResult,
   type GenerationProgress,
 } from '../services/visualizerService';
-import type { PinnedSceneRecord, SceneCategory, VisualFraming, VisualStyle, WikimediaReference } from '../types';
+import type {
+  PinnedSceneRecord,
+  PromptProvider,
+  SceneCategory,
+  VisualFraming,
+  VisualStyle,
+  WikimediaReference,
+} from '../types';
 
 interface VisualizeSceneSheetProps {
   bookId: string;
+  bookTitle: string;
+  bookAuthor: string;
   excerpt: string;
+  pinnedScenes: PinnedSceneRecord[];
   pollinationsApiKey: string;
+  promptProvider: PromptProvider;
+  promptApiKey: string;
   onPinScene: (scene: PinnedSceneRecord) => Promise<void>;
   onClose: () => void;
 }
@@ -37,19 +52,38 @@ const CATEGORIES: SceneCategory[] = ['Scene', 'Location', 'Character'];
 
 export function VisualizeSceneSheet({
   bookId,
+  bookTitle,
+  bookAuthor,
   excerpt,
+  pinnedScenes,
   pollinationsApiKey,
+  promptProvider,
+  promptApiKey,
   onPinScene,
   onClose,
 }: VisualizeSceneSheetProps) {
   // Tier 1: Instant & Offline Scene Analysis (always renders immediately)
   const analysis = useMemo(() => analyzeSceneExcerpt(excerpt), [excerpt]);
+  const worldCue = useMemo(
+    () => inferBookWorldCue(bookTitle, bookAuthor, excerpt),
+    [bookTitle, bookAuthor, excerpt],
+  );
+  const memoryItems = useMemo(
+    () => getBookVisualMemory(excerpt, pinnedScenes),
+    [excerpt, pinnedScenes],
+  );
 
+  const [activeMemoryIds, setActiveMemoryIds] = useState<string[]>(() =>
+    memoryItems.filter((m) => m.matchedInExcerpt).map((m) => m.id),
+  );
   const [mode, setMode] = useState<'ai' | 'reference'>('ai');
   const [style, setStyle] = useState<VisualStyle>('cinematic');
   const [framing, setFraming] = useState<VisualFraming>('wide');
   const [prompt, setPrompt] = useState(analysis.basePrompt);
+  const [enhancing, setEnhancing] = useState(false);
+  const [directorBadge, setDirectorBadge] = useState<string | null>(null);
   const [category, setCategory] = useState<SceneCategory>('Scene');
+  const [pinLabel, setPinLabel] = useState(analysis.subjects[0] ?? '');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   // Tier 2 AI visual state
@@ -70,12 +104,53 @@ export function VisualizeSceneSheet({
   const [pinning, setPinning] = useState(false);
   const [pinnedSuccess, setPinnedSuccess] = useState(false);
 
-  // Reset prompt when excerpt changes
+  // Reset prompt & auto-matched continuity chips when excerpt changes
   useEffect(() => {
     setPrompt(analysis.basePrompt);
     setRefQuery(analysis.referenceQuery);
+    setPinLabel(analysis.subjects[0] ?? '');
+    setDirectorBadge(null);
     setPinnedSuccess(false);
-  }, [analysis]);
+    setActiveMemoryIds(memoryItems.filter((m) => m.matchedInExcerpt).map((m) => m.id));
+  }, [analysis, memoryItems]);
+
+  const activeMemoryNotes = useMemo(
+    () =>
+      memoryItems
+        .filter((m) => activeMemoryIds.includes(m.id))
+        .map((m) => `${m.label} (${m.category}): ${m.summary}`),
+    [memoryItems, activeMemoryIds],
+  );
+
+  const toggleMemoryItem = (id: string) => {
+    setActiveMemoryIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleDirectorEnhance = async () => {
+    if (enhancing) return;
+    setEnhancing(true);
+    setAiError(null);
+    try {
+      const enhanced = await enhanceScenePromptWithDirector({
+        excerpt: analysis.excerpt,
+        bookTitle,
+        bookAuthor,
+        style,
+        framing,
+        memoryNotes: activeMemoryNotes,
+        promptProvider,
+        promptApiKey,
+      });
+      setPrompt(enhanced.prompt);
+      setDirectorBadge(enhanced.providerLabel);
+    } catch {
+      // Fallback handled inside service
+    } finally {
+      setEnhancing(false);
+    }
+  };
 
   // Clean up ObjectURL and abort pending fetches on unmount
   useEffect(() => {
@@ -112,6 +187,8 @@ export function VisualizeSceneSheet({
         prompt,
         style: activeStyle,
         framing,
+        memoryNotes: activeMemoryNotes,
+        worldCue,
         pollinationsApiKey,
         onProgress: (p) => setProgress(p),
         signal: controller.signal,
@@ -170,9 +247,12 @@ export function VisualizeSceneSheet({
         attribution = `${selectedRef.attribution} · ${selectedRef.license}`;
       }
 
+      const trimmedLabel = pinLabel.trim() || analysis.subjects[0] || category;
       const record: PinnedSceneRecord = {
         id: `scene-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         bookId,
+        label: trimmedLabel,
+        visualSummary: prompt.trim().slice(0, 140),
         quote: analysis.excerpt,
         prompt: mode === 'reference' && selectedRef ? selectedRef.title : prompt,
         category,
@@ -398,11 +478,65 @@ export function VisualizeSceneSheet({
                   </div>
                 </div>
 
-                {/* Editable prompt box */}
+                {/* Book-level visual memory continuity chips */}
+                {memoryItems.length > 0 && (
+                  <div className="rounded-xl border border-paper-hairline bg-paper-surface/40 p-2.5">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+                        Book Visual Memory
+                      </span>
+                      <span className="font-mono text-[9px] text-paper-accent">
+                        {activeMemoryIds.length} active
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {memoryItems.map((item) => {
+                        const active = activeMemoryIds.includes(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => toggleMemoryItem(item.id)}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                              active
+                                ? 'border-paper-accent bg-paper-accentSoft text-paper-accent font-medium'
+                                : 'border-paper-hairline bg-paper-bg text-paper-muted hover:text-paper-ink'
+                            }`}
+                          >
+                            <span>{item.label}</span>
+                            <span className="font-mono text-[9px] opacity-70">{item.category[0]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Editable prompt box + 1-click Director Enhance */}
                 <div>
-                  <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-paper-muted">
-                    Editable Prompt
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+                        Editable Prompt
+                      </label>
+                      {directorBadge && (
+                        <span className="font-mono text-[9px] text-paper-accent">{directorBadge}</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDirectorEnhance()}
+                      disabled={enhancing}
+                      className="inline-flex items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg px-2.5 py-0.5 text-[11px] font-medium text-paper-ink transition hover:border-paper-accent hover:text-paper-accent disabled:opacity-50"
+                    >
+                      {enhancing ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-paper-accent" />
+                      ) : (
+                        <Wand2 className="h-3 w-3 text-paper-accent" />
+                      )}
+                      <span>{enhancing ? 'Directing...' : 'Director Enhance'}</span>
+                    </button>
+                  </div>
                   <textarea
                     rows={3}
                     value={prompt}
@@ -597,6 +731,18 @@ export function VisualizeSceneSheet({
                 ))}
               </div>
             </div>
+
+            {(category === 'Character' || category === 'Location') && (
+              <div className="mt-2.5">
+                <input
+                  type="text"
+                  value={pinLabel}
+                  onChange={(e) => setPinLabel(e.target.value)}
+                  placeholder={`Name this ${category.toLowerCase()} for visual continuity...`}
+                  className="w-full rounded-xl border border-paper-hairline bg-paper-bg px-3 py-1.5 text-xs text-paper-ink outline-none focus:border-paper-accent"
+                />
+              </div>
+            )}
 
             <button
               type="button"

@@ -32,6 +32,7 @@ import type {
   DictionaryEntry,
   HighlightRecord,
   PinnedSceneRecord,
+  PromptProvider,
   ReaderTheme,
   SavedWordRecord,
   SelectionContext,
@@ -49,6 +50,8 @@ interface ReaderViewProps {
   theme: ReaderTheme;
   typography: TypographySettings;
   pollinationsApiKey: string;
+  promptProvider: PromptProvider;
+  promptApiKey: string;
   onThemeChange: (theme: ReaderTheme) => void;
   onTypographyChange: (next: TypographySettings) => void;
   onBookUpdated: (book: BookRecord) => void;
@@ -60,6 +63,8 @@ export function ReaderView({
   theme,
   typography,
   pollinationsApiKey,
+  promptProvider,
+  promptApiKey,
   onThemeChange,
   onTypographyChange,
   onBookUpdated,
@@ -672,8 +677,13 @@ export function ReaderView({
         {visualizeExcerpt && (
           <VisualizeSceneSheet
             bookId={book.id}
+            bookTitle={book.title}
+            bookAuthor={book.author}
             excerpt={visualizeExcerpt}
+            pinnedScenes={pinnedScenes}
             pollinationsApiKey={pollinationsApiKey}
+            promptProvider={promptProvider}
+            promptApiKey={promptApiKey}
             onPinScene={handlePinScene}
             onClose={() => setVisualizeExcerpt(null)}
           />

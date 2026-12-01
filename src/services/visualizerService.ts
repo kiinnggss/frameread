@@ -1,5 +1,13 @@
 import nlp from 'compromise';
-import type { SceneAnalysis, VisualFraming, VisualSource, VisualStyle, WikimediaReference } from '../types';
+import type {
+  PinnedSceneRecord,
+  PromptProvider,
+  SceneAnalysis,
+  VisualFraming,
+  VisualSource,
+  VisualStyle,
+  WikimediaReference,
+} from '../types';
 
 export interface VisualStyleOption {
   id: VisualStyle;
@@ -237,10 +245,252 @@ export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
   };
 }
 
-export function buildStyledPrompt(basePrompt: string, style: VisualStyle, framing: VisualFraming = 'wide'): string {
+export function buildStyledPrompt(
+  basePrompt: string,
+  style: VisualStyle,
+  framing: VisualFraming = 'wide',
+  memoryNotes: string[] = [],
+  worldCue = '',
+): string {
   const styleObj = VISUAL_STYLES.find((s) => s.id === style) ?? VISUAL_STYLES[0];
   const framingObj = VISUAL_FRAMINGS.find((f) => f.id === framing) ?? VISUAL_FRAMINGS[0];
-  return `${framingObj.promptCue}, ${basePrompt.trim()}, ${styleObj.promptSuffix}, highly detailed, cohesive composition, no text, no watermark`;
+  const continuityClause =
+    memoryNotes.length > 0 ? `visual continuity: ${memoryNotes.join('; ')}` : '';
+  return [
+    framingObj.promptCue,
+    basePrompt.trim(),
+    continuityClause,
+    worldCue,
+    styleObj.promptSuffix,
+    'highly detailed, cohesive composition, no text, no watermark',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+export interface VisualMemoryItem {
+  id: string;
+  label: string;
+  category: PinnedSceneRecord['category'];
+  summary: string;
+  matchedInExcerpt: boolean;
+}
+
+/**
+ * Infer period / world visual anchor from book metadata and excerpt so the
+ * image model keeps costumes, architecture, and props period-accurate.
+ */
+export function inferBookWorldCue(bookTitle: string, bookAuthor: string, excerpt: string): string {
+  const combined = `${bookTitle} ${bookAuthor} ${excerpt}`.toLowerCase();
+  if (
+    /(sherlock|baskerville|conan doyle|baker street|hansom|gas-lamp|gaslight|victorian|dickens|dartmoor|ulster|telegraph|overcoat)/.test(
+      combined,
+    )
+  ) {
+    return 'late 19th-century Victorian era aesthetic, period-accurate clothing and architecture';
+  }
+  if (/(starship|spaceship|orbit|android|cyber|neon|hologram|laser|station)/.test(combined)) {
+    return 'grounded atmospheric sci-fi production design';
+  }
+  if (/(castle|sword|knight|kingdom|tavern|cloak|dragon|citadel|parchment)/.test(combined)) {
+    return 'grounded historical fantasy atmosphere, weathered natural materials';
+  }
+  if (/(ship|frigate|schooner|harbor|harbour|whaler|mast|sail)/.test(combined)) {
+    return 'classic maritime period atmosphere, weathered timber and salt mist';
+  }
+  return '';
+}
+
+/**
+ * Extract reusable visual continuity items from previously pinned Cast & Scenes
+ * records in the same book, flagging any whose names appear in the new excerpt.
+ */
+export function getBookVisualMemory(excerpt: string, pinnedScenes: PinnedSceneRecord[]): VisualMemoryItem[] {
+  const lowerExcerpt = excerpt.toLowerCase();
+  const items: VisualMemoryItem[] = [];
+
+  for (const scene of pinnedScenes) {
+    if (scene.category !== 'Character' && scene.category !== 'Location') continue;
+    const label = (scene.label || scene.prompt.split(',')[0] || scene.category).trim().slice(0, 42);
+    const summary = (scene.visualSummary || scene.prompt).trim().slice(0, 140);
+    if (!label || !summary) continue;
+
+    const tokens = label
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    const matchedInExcerpt = tokens.some((t) => lowerExcerpt.includes(t));
+
+    items.push({
+      id: scene.id,
+      label,
+      category: scene.category,
+      summary,
+      matchedInExcerpt,
+    });
+  }
+
+  return items.sort((a, b) => Number(b.matchedInExcerpt) - Number(a.matchedInExcerpt));
+}
+
+export interface DirectorEnhanceResult {
+  prompt: string;
+  providerLabel: string;
+}
+
+const DIRECTOR_SYSTEM_PROMPT =
+  'You are a film director and concept artist. Rewrite the provided book passage into one concise, vivid visual image-generation prompt (35 to 55 words). Describe ONLY visible subjects, physical details, clothing/era, environment, lighting, atmosphere, and composition. Never include dialogue, quotes, character thoughts, or instructions to render text. Output ONLY the prompt sentence, nothing else.';
+
+function cleanDirectorOutput(raw: string): string {
+  return raw
+    .replace(/^["'`\s]+|["'`\s]+$/g, '')
+    .replace(/^(prompt|visual prompt|scene)\s*:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 1-Click Director Prompt Enhancer:
+ * 1. Optional BYOK Gemini (free tier) or Groq (free tier) when configured in Settings
+ * 2. Keyless Pollinations Text endpoint fallback
+ * 3. Offline local visual synthesizer fallback
+ */
+export async function enhanceScenePromptWithDirector(options: {
+  excerpt: string;
+  bookTitle: string;
+  bookAuthor: string;
+  style: VisualStyle;
+  framing: VisualFraming;
+  memoryNotes: string[];
+  promptProvider: PromptProvider;
+  promptApiKey: string;
+  signal?: AbortSignal;
+}): Promise<DirectorEnhanceResult> {
+  const worldCue = inferBookWorldCue(options.bookTitle, options.bookAuthor, options.excerpt);
+  const styleObj = VISUAL_STYLES.find((s) => s.id === options.style) ?? VISUAL_STYLES[0];
+  const framingObj = VISUAL_FRAMINGS.find((f) => f.id === options.framing) ?? VISUAL_FRAMINGS[0];
+
+  const userMessage = [
+    `Book: "${options.bookTitle}" by ${options.bookAuthor}`,
+    worldCue ? `World/Era: ${worldCue}` : '',
+    `Style: ${styleObj.label}, Framing: ${framingObj.label}`,
+    options.memoryNotes.length > 0 ? `Established visual continuity: ${options.memoryNotes.join(' | ')}` : '',
+    `Passage: ${options.excerpt}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const key = options.promptApiKey.trim();
+
+  if (navigator.onLine && key) {
+    if (options.promptProvider === 'gemini') {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: DIRECTOR_SYSTEM_PROMPT }] },
+              contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+              generationConfig: { temperature: 0.65, maxOutputTokens: 140 },
+            }),
+            signal: options.signal,
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = cleanDirectorOutput(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
+          if (text.length > 20) {
+            return { prompt: text, providerLabel: 'Gemini Director' };
+          }
+        }
+      } catch {
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      }
+    } else if (options.promptProvider === 'groq') {
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify({
+            model: 'llama-3.1-8b-instant',
+            temperature: 0.65,
+            max_tokens: 140,
+            messages: [
+              { role: 'system', content: DIRECTOR_SYSTEM_PROMPT },
+              { role: 'user', content: userMessage },
+            ],
+          }),
+          signal: options.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const text = cleanDirectorOutput(data.choices?.[0]?.message?.content || '');
+          if (text.length > 20) {
+            return { prompt: text, providerLabel: 'Groq Director' };
+          }
+        }
+      } catch {
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      }
+    }
+  }
+
+  // Keyless fallback: Pollinations Text API
+  if (navigator.onLine) {
+    try {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      const timer = window.setTimeout(() => controller.abort(), 14000);
+      try {
+        const res = await fetch('https://text.pollinations.ai/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: [
+              { role: 'system', content: DIRECTOR_SYSTEM_PROMPT },
+              { role: 'user', content: userMessage },
+            ],
+            model: 'openai',
+          }),
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const text = cleanDirectorOutput(await res.text());
+          if (text.length > 20 && text.length < 700 && !text.startsWith('<')) {
+            return { prompt: text, providerLabel: 'Pollinations Director (Keyless)' };
+          }
+        }
+      } finally {
+        window.clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onAbort);
+      }
+    } catch {
+      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    }
+  }
+
+  // Offline / rate-limit fallback: enriched local scene synthesis
+  const local = analyzeSceneExcerpt(options.excerpt);
+  const enriched = [
+    framingObj.promptCue,
+    local.basePrompt,
+    options.memoryNotes.length > 0 ? options.memoryNotes.join(', ') : '',
+    worldCue,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  return { prompt: enriched, providerLabel: 'Local Director (Offline)' };
 }
 
 export interface GenerationProgress {
@@ -486,6 +736,8 @@ export async function generateSceneVisual(options: {
   prompt: string;
   style: VisualStyle;
   framing?: VisualFraming;
+  memoryNotes?: string[];
+  worldCue?: string;
   seed?: number;
   pollinationsApiKey?: string;
   onProgress: (progress: GenerationProgress) => void;
@@ -496,7 +748,13 @@ export async function generateSceneVisual(options: {
   }
 
   const seed = options.seed ?? Math.floor(Math.random() * 999999);
-  const fullPrompt = buildStyledPrompt(options.prompt, options.style, options.framing ?? 'wide');
+  const fullPrompt = buildStyledPrompt(
+    options.prompt,
+    options.style,
+    options.framing ?? 'wide',
+    options.memoryNotes ?? [],
+    options.worldCue ?? '',
+  );
   const apiKey = options.pollinationsApiKey ?? '';
 
   options.onProgress({

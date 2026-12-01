@@ -51,9 +51,16 @@ function PinnedSceneCard({
 
       <div className="p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="rounded-full bg-paper-accentSoft px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-paper-accent">
-            {scene.category}
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 rounded-full bg-paper-accentSoft px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-paper-accent">
+              {scene.category}
+            </span>
+            {scene.label && (
+              <span className="truncate font-serif text-sm font-medium text-paper-ink">
+                {scene.label}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => void onDelete(scene.id)}
