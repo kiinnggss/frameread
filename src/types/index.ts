@@ -17,10 +17,70 @@ export interface AppSettings {
   theme: ReaderTheme;
   typography: TypographySettings;
   pdfDarkInvert: boolean;
+  xrayEnabled: boolean;
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
   starterSeeded: boolean;
+}
+
+export type StoryEntityType = 'character' | 'location';
+
+export interface BookWorldBible {
+  genre: string;
+  eraAndTimeline: string;
+  regions: string[];
+  toneAndLighting: string;
+  wardrobeRules: string;
+  architectureRules: string;
+  artDirectionLock: string;
+}
+
+export interface BookStoryBibleRecord {
+  bookId: string;
+  world: BookWorldBible;
+  indexedChapters: number[];
+  totalChapters: number;
+  updatedAt: number;
+}
+
+export interface ChapterBioEntry {
+  chapter: number;
+  summary: string;
+}
+
+export interface WardrobeTimelineEntry {
+  chapter: number;
+  outfit: string;
+  accessories?: string;
+}
+
+export interface EntityRelationship {
+  name: string;
+  relation: string;
+  chapter: number;
+}
+
+export interface StoryEntityRecord {
+  id: string;
+  bookId: string;
+  type: StoryEntityType;
+  canonicalName: string;
+  aliases: string[];
+  role: string;
+  firstSeenChapter: number;
+  biosByChapter: ChapterBioEntry[];
+  physicalTraits: string;
+  wardrobeTimeline: WardrobeTimelineEntry[];
+  architecture?: string;
+  atmosphere?: string;
+  relationships: EntityRelationship[];
+  visualPrompt: string;
+  imageBlob: Blob | null;
+  imageStatus: 'idle' | 'queued' | 'generating' | 'ready' | 'error';
+  imageSource?: VisualSource;
+  imageAttribution?: string;
+  updatedAt: number;
 }
 
 export interface SearchMatch {

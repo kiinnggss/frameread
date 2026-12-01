@@ -10,7 +10,7 @@ declare let self: ServiceWorkerGlobalScope & {
 };
 
 const DB_NAME = 'frameread-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SHARED_INBOX_STORE = 'sharedInbox';
 
 self.skipWaiting();
@@ -49,6 +49,8 @@ function openFrameReadDb(): Promise<IDBDatabase> {
         'handles',
         'sharedInbox',
         'settings',
+        'storyBibles',
+        'storyEntities',
       ];
       const keyPaths: Record<string, string> = {
         books: 'id',
@@ -60,6 +62,8 @@ function openFrameReadDb(): Promise<IDBDatabase> {
         handles: 'id',
         sharedInbox: 'id',
         settings: 'id',
+        storyBibles: 'bookId',
+        storyEntities: 'id',
       };
       for (const name of storeNames) {
         if (!db.objectStoreNames.contains(name)) {
@@ -67,7 +71,12 @@ function openFrameReadDb(): Promise<IDBDatabase> {
           if (name === 'books') {
             store.createIndex('by-signature', 'signature', { unique: false });
             store.createIndex('by-lastOpenedAt', 'lastOpenedAt', { unique: false });
-          } else if (name === 'highlights' || name === 'savedWords' || name === 'pinnedScenes') {
+          } else if (
+            name === 'highlights' ||
+            name === 'savedWords' ||
+            name === 'pinnedScenes' ||
+            name === 'storyEntities'
+          ) {
             store.createIndex('by-bookId', 'bookId', { unique: false });
           }
         }

@@ -6,7 +6,12 @@ import {
   getBookVisualMemory,
   inferBookWorldCue,
 } from '../services/visualizerService';
-import type { PinnedSceneRecord } from '../types';
+import {
+  buildEntityVisualPrompt,
+  findStoryEntityByText,
+  getSpoilerSafeEntityView,
+} from '../services/storyBibleService';
+import type { BookWorldBible, PinnedSceneRecord, StoryEntityRecord } from '../types';
 
 describe('dictionaryService.inferContextualPos', () => {
   it('identifies adjective context accurately', () => {
@@ -88,5 +93,70 @@ describe('filePipeline helpers', () => {
     expect(detectBookFormat('paper.PDF')).toBe('pdf');
     expect(detectBookFormat('download', 'application/epub+zip')).toBe('epub');
     expect(detectBookFormat('notes.txt', 'text/plain')).toBeNull();
+  });
+});
+
+describe('storyBibleService', () => {
+  const world: BookWorldBible = {
+    genre: 'Victorian Mystery',
+    eraAndTimeline: 'Late Victorian England, c. 1889',
+    regions: ['Baker Street'],
+    toneAndLighting: 'Gaslight fog',
+    wardrobeRules: '1889 British wool tweed and ulsters',
+    architectureRules: 'Victorian brick bow windows',
+    artDirectionLock: '35mm cinematic film still',
+  };
+
+  const holmes: StoryEntityRecord = {
+    id: 'b1::character::sherlock-holmes',
+    bookId: 'b1',
+    type: 'character',
+    canonicalName: 'Sherlock Holmes',
+    aliases: ['Mr. Sherlock Holmes', 'Holmes'],
+    role: 'Consulting Detective',
+    firstSeenChapter: 0,
+    biosByChapter: [
+      { chapter: 0, summary: 'Examines a walking-stick on Baker Street.' },
+      { chapter: 2, summary: 'Discovers the moorland conspiracy.' },
+    ],
+    physicalTraits: 'Lean face, sharp grey eyes',
+    wardrobeTimeline: [
+      { chapter: 0, outfit: 'Dark charcoal Victorian house jacket' },
+      { chapter: 2, outfit: 'Heavy wool ulster overcoat', accessories: 'Deerstalker cap' },
+    ],
+    relationships: [
+      { name: 'Watson', relation: 'Partner', chapter: 0 },
+      { name: 'Stapleton', relation: 'Adversary', chapter: 2 },
+    ],
+    visualPrompt: '',
+    imageBlob: null,
+    imageStatus: 'idle',
+    updatedAt: 1,
+  };
+
+  it('resolves aliases and last names via findStoryEntityByText', () => {
+    expect(findStoryEntityByText([holmes], 'Holmes')?.id).toBe(holmes.id);
+    expect(findStoryEntityByText([holmes], "Mr. Sherlock Holmes's")?.id).toBe(holmes.id);
+    expect(findStoryEntityByText([holmes], 'unknown')).toBeNull();
+  });
+
+  it('enforces spoiler-safe bios, wardrobe, and relationships by chapter', () => {
+    const ch1 = getSpoilerSafeEntityView(holmes, 0);
+    expect(ch1.summary).toContain('walking-stick');
+    expect(ch1.summary).not.toContain('conspiracy');
+    expect(ch1.currentOutfit).toContain('house jacket');
+    expect(ch1.relationships).toHaveLength(1);
+
+    const ch3 = getSpoilerSafeEntityView(holmes, 2);
+    expect(ch3.summary).toContain('conspiracy');
+    expect(ch3.currentOutfit).toContain('ulster overcoat');
+    expect(ch3.relationships).toHaveLength(2);
+  });
+
+  it('fuses World Bible era and chapter-specific clothes into visual prompts', () => {
+    const prompt = buildEntityVisualPrompt(holmes, world, 2);
+    expect(prompt).toContain('Heavy wool ulster overcoat');
+    expect(prompt).toContain('Late Victorian England, c. 1889');
+    expect(prompt).toContain('Lean face, sharp grey eyes');
   });
 });

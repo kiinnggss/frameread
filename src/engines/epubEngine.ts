@@ -6,6 +6,7 @@ import type {
   SearchMatch,
   SelectionContext,
   SelectionRect,
+  StoryEntityRecord,
   TocItem,
   TypographySettings,
 } from '../types';
@@ -13,6 +14,7 @@ import type {
 export interface EpubLocationState {
   cfi: string;
   percentage: number;
+  chapterIndex: number;
   chapterLabel: string;
   displayedPage: number;
   displayedTotal: number;
@@ -25,8 +27,11 @@ interface UseEpubEngineOptions {
   theme: ReaderTheme;
   typography: TypographySettings;
   highlights: HighlightRecord[];
+  entities?: StoryEntityRecord[];
+  xrayEnabled?: boolean;
   onLocationChange: (loc: EpubLocationState) => void;
   onSelect: (selection: SelectionContext | null) => void;
+  onEntityTap?: (entityId: string) => void;
   onCenterTap: () => void;
   onScrollDown?: () => void;
 }
@@ -176,7 +181,120 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
     ::selection {
       background: ${palette.selectionBg} !important;
     }
+    .fr-entity-link {
+      border-bottom: 1.5px dotted ${palette.accent};
+      cursor: pointer;
+      border-radius: 2px;
+      padding-bottom: 1px;
+      transition: background-color 140ms ease;
+    }
+    .fr-entity-link:active,
+    .fr-entity-link:hover {
+      background-color: ${palette.selectionBg};
+    }
   `;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function clearEntityAnnotations(doc: Document): void {
+  const spans = Array.from(doc.querySelectorAll('span.fr-entity-link'));
+  for (const span of spans) {
+    const parent = span.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(doc.createTextNode(span.textContent || ''), span);
+    parent.normalize();
+  }
+}
+
+/**
+ * Wrap known Story Bible character & location names inside an EPUB iframe document
+ * with subtle single-tap `.fr-entity-link` spans so tapping them bypasses Android's highlight popup.
+ */
+function annotateEntitiesInDocument(
+  doc: Document,
+  entities: StoryEntityRecord[],
+  enabled: boolean,
+): void {
+  if (!doc.body) return;
+  clearEntityAnnotations(doc);
+  if (!enabled || entities.length === 0) return;
+
+  const termToId = new Map<string, string>();
+  const terms: string[] = [];
+
+  for (const entity of entities) {
+    const candidates = [entity.canonicalName, ...entity.aliases];
+    for (const raw of candidates) {
+      const clean = raw.trim();
+      if (clean.length < 4) continue;
+      const key = clean.toLowerCase();
+      if (!termToId.has(key)) {
+        termToId.set(key, entity.id);
+        terms.push(clean);
+      }
+    }
+  }
+
+  if (terms.length === 0) return;
+  // Longest names first so "Mr. Sherlock Holmes" matches before "Holmes"
+  terms.sort((a, b) => b.length - a.length);
+  const regex = new RegExp(`\\b(${terms.slice(0, 60).map(escapeRegExp).join('|')})\\b`, 'g');
+
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      const tag = parent.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'A' || parent.classList.contains('fr-entity-link')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (!node.nodeValue || node.nodeValue.trim().length < 4) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  const textNodes: Text[] = [];
+  let n: Node | null;
+  while ((n = walker.nextNode())) {
+    textNodes.push(n as Text);
+  }
+
+  for (const textNode of textNodes) {
+    const value = textNode.nodeValue || '';
+    regex.lastIndex = 0;
+    if (!regex.test(value)) continue;
+    regex.lastIndex = 0;
+
+    const frag = doc.createDocumentFragment();
+    let lastIdx = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = regex.exec(value)) !== null) {
+      const matchedText = match[0];
+      const entityId = termToId.get(matchedText.toLowerCase());
+      if (!entityId) continue;
+
+      if (match.index > lastIdx) {
+        frag.appendChild(doc.createTextNode(value.slice(lastIdx, match.index)));
+      }
+      const span = doc.createElement('span');
+      span.className = 'fr-entity-link';
+      span.setAttribute('data-entity-id', entityId);
+      span.textContent = matchedText;
+      frag.appendChild(span);
+      lastIdx = match.index + matchedText.length;
+    }
+
+    if (lastIdx > 0) {
+      if (lastIdx < value.length) {
+        frag.appendChild(doc.createTextNode(value.slice(lastIdx)));
+      }
+      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+  }
 }
 
 export function useEpubEngine({
@@ -186,8 +304,11 @@ export function useEpubEngine({
   theme,
   typography,
   highlights,
+  entities = [],
+  xrayEnabled = true,
   onLocationChange,
   onSelect,
+  onEntityTap,
   onCenterTap,
   onScrollDown,
 }: UseEpubEngineOptions) {
@@ -201,11 +322,15 @@ export function useEpubEngine({
   const appliedHighlightsRef = useRef<Set<string>>(new Set());
   const themeRef = useRef(theme);
   const typographyRef = useRef(typography);
-  const callbacksRef = useRef({ onLocationChange, onSelect, onCenterTap, onScrollDown });
+  const entitiesRef = useRef(entities);
+  const xrayEnabledRef = useRef(xrayEnabled);
+  const callbacksRef = useRef({ onLocationChange, onSelect, onEntityTap, onCenterTap, onScrollDown });
 
   themeRef.current = theme;
   typographyRef.current = typography;
-  callbacksRef.current = { onLocationChange, onSelect, onCenterTap, onScrollDown };
+  entitiesRef.current = entities;
+  xrayEnabledRef.current = xrayEnabled;
+  callbacksRef.current = { onLocationChange, onSelect, onEntityTap, onCenterTap, onScrollDown };
 
   const applyThemeToAllContents = useCallback(() => {
     const rendition = renditionRef.current;
@@ -219,6 +344,22 @@ export function useEpubEngine({
     for (const c of list) {
       if (c?.document) {
         injectEditorialStyles(c.document, themeRef.current, typographyRef.current);
+      }
+    }
+  }, []);
+
+  const applyEntityLinksToAllContents = useCallback(() => {
+    const rendition = renditionRef.current;
+    if (!rendition) return;
+    const rawContents = rendition.getContents() as unknown;
+    const list: Contents[] = Array.isArray(rawContents)
+      ? (rawContents as Contents[])
+      : rawContents
+        ? [rawContents as Contents]
+        : [];
+    for (const c of list) {
+      if (c?.document) {
+        annotateEntitiesInDocument(c.document, entitiesRef.current, xrayEnabledRef.current);
       }
     }
   }, []);
@@ -264,6 +405,12 @@ export function useEpubEngine({
   useEffect(() => {
     applyThemeToAllContents();
   }, [theme, typography, applyThemeToAllContents]);
+
+  useEffect(() => {
+    if (isReady) {
+      applyEntityLinksToAllContents();
+    }
+  }, [entities, xrayEnabled, isReady, applyEntityLinksToAllContents]);
 
   useEffect(() => {
     if (isReady) {
@@ -322,6 +469,7 @@ export function useEpubEngine({
           const doc = contents.document;
           const win = contents.window;
           injectEditorialStyles(doc, themeRef.current, typographyRef.current);
+          annotateEntitiesInDocument(doc, entitiesRef.current, xrayEnabledRef.current);
 
           let isTouching = false;
           let touchStartX = 0;
@@ -446,11 +594,25 @@ export function useEpubEngine({
             scheduleSelectionEmit(360);
           });
 
-          // Simple tap toggles reading chrome (no tap-to-turn zones in scroll mode)
+          // Single tap on an X-Ray entity opens its Character/Location card directly;
+          // tapping plain prose toggles reading chrome.
           doc.addEventListener('click', (ev: MouseEvent) => {
             if (touchMoved) return;
             const target = ev.target as HTMLElement | null;
             if (target?.closest('a')) return;
+
+            const entitySpan = target?.closest('.fr-entity-link') as HTMLElement | null;
+            if (entitySpan) {
+              const entityId = entitySpan.getAttribute('data-entity-id');
+              if (entityId && callbacksRef.current.onEntityTap) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                win.getSelection()?.removeAllRanges();
+                callbacksRef.current.onSelect(null);
+                callbacksRef.current.onEntityTap(entityId);
+                return;
+              }
+            }
 
             const sel = win.getSelection();
             if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
@@ -468,6 +630,7 @@ export function useEpubEngine({
             start: {
               cfi: string;
               href: string;
+              index?: number;
               percentage?: number;
               displayed?: { page: number; total: number };
             };
@@ -487,6 +650,7 @@ export function useEpubEngine({
             callbacksRef.current.onLocationChange({
               cfi,
               percentage,
+              chapterIndex: location.start.index ?? 0,
               chapterLabel,
               displayedPage: location.start.displayed?.page ?? 1,
               displayedTotal: location.start.displayed?.total ?? 1,

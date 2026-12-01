@@ -7,6 +7,7 @@ import {
   ChevronRight,
   List,
   Loader2,
+  ScanEye,
   Search,
   Type,
   X,
@@ -16,13 +17,20 @@ import {
 import { useEpubEngine, type EpubLocationState } from '../engines/epubEngine';
 import { usePdfEngine } from '../engines/pdfEngine';
 import {
+  findStoryEntityByText,
+  indexBookStoryBibleUpTo,
+  renderStoryEntityVisual,
+} from '../services/storyBibleService';
+import {
   deleteHighlight,
   deletePinnedScene,
   deleteSavedWord,
   getBookBlob,
+  getStoryBible,
   listHighlights,
   listPinnedScenes,
   listSavedWords,
+  listStoryEntities,
   saveHighlight,
   savePinnedScene,
   saveWord,
@@ -30,6 +38,7 @@ import {
 } from '../storage/bookStore';
 import type {
   BookRecord,
+  BookStoryBibleRecord,
   DictionaryEntry,
   HighlightRecord,
   PinnedSceneRecord,
@@ -38,11 +47,13 @@ import type {
   SavedWordRecord,
   SearchMatch,
   SelectionContext,
+  StoryEntityRecord,
   TocItem,
   TypographySettings,
 } from '../types';
 import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
 import { DictionaryPopover } from './DictionaryPopover';
+import { EntityXRaySheet } from './EntityXRaySheet';
 import { PdfScrollViewer, type PdfScrollViewerHandle } from './PdfScrollViewer';
 import { SelectionPill } from './SelectionPill';
 import { TypographyPill } from './TypographyPill';
@@ -53,12 +64,14 @@ interface ReaderViewProps {
   theme: ReaderTheme;
   typography: TypographySettings;
   pdfDarkInvert: boolean;
+  xrayEnabled: boolean;
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
   onThemeChange: (theme: ReaderTheme) => void;
   onTypographyChange: (next: TypographySettings) => void;
   onPdfDarkInvertChange: (invert: boolean) => void;
+  onXrayEnabledChange: (enabled: boolean) => void;
   onBookUpdated: (book: BookRecord) => void;
   onBack: () => void;
 }
@@ -68,12 +81,14 @@ export function ReaderView({
   theme,
   typography,
   pdfDarkInvert,
+  xrayEnabled,
   pollinationsApiKey,
   promptProvider,
   promptApiKey,
   onThemeChange,
   onTypographyChange,
   onPdfDarkInvertChange,
+  onXrayEnabledChange,
   onBookUpdated,
   onBack,
 }: ReaderViewProps) {
@@ -93,6 +108,13 @@ export function ReaderView({
   const [pinnedScenes, setPinnedScenes] = useState<PinnedSceneRecord[]>([]);
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
 
+  // Living Story Bible & Entity X-Ray state
+  const [storyBible, setStoryBible] = useState<BookStoryBibleRecord | null>(null);
+  const [storyEntities, setStoryEntities] = useState<StoryEntityRecord[]>([]);
+  const [activeEntity, setActiveEntity] = useState<StoryEntityRecord | null>(null);
+  const [currentChapter, setCurrentChapter] = useState(0);
+  const bgRenderBusyRef = useRef(false);
+
   // In-book search state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
@@ -108,7 +130,13 @@ export function ReaderView({
   const pdfViewerRef = useRef<PdfScrollViewerHandle | null>(null);
 
   const hasActiveOverlay = Boolean(
-    visualizeExcerpt || companionTab || showToc || showSearch || showTypography || selection,
+    visualizeExcerpt ||
+      activeEntity ||
+      companionTab ||
+      showToc ||
+      showSearch ||
+      showTypography ||
+      selection,
   );
 
   // Push a single `reader-overlay` history state whenever an overlay opens
@@ -124,6 +152,7 @@ export function ReaderView({
     const onPopState = (e: PopStateEvent) => {
       if (e.state?.frView === 'reader') {
         setVisualizeExcerpt(null);
+        setActiveEntity(null);
         setCompanionTab(null);
         setShowToc(false);
         setShowSearch(false);
@@ -157,8 +186,10 @@ export function ReaderView({
       listSavedWords(book.id),
       listPinnedScenes(book.id),
       listHighlights(book.id),
+      getStoryBible(book.id),
+      listStoryEntities(book.id),
     ])
-      .then(([fileBlob, words, scenes, hls]) => {
+      .then(([fileBlob, words, scenes, hls, existingBible, existingEntities]) => {
         if (!active) return;
         if (!fileBlob) {
           setLoadError('Book binary could not be found in offline storage.');
@@ -168,6 +199,8 @@ export function ReaderView({
         setSavedWords(words);
         setPinnedScenes(scenes);
         setHighlights(hls);
+        setStoryBible(existingBible ?? null);
+        setStoryEntities(existingEntities);
       })
       .catch((err) => {
         if (!active) return;
@@ -178,6 +211,82 @@ export function ReaderView({
       active = false;
     };
   }, [book.id]);
+
+  // Progressively index Story Bible as the reader advances through chapters (spoiler-safe)
+  useEffect(() => {
+    if (!blob) return;
+    let active = true;
+    void indexBookStoryBibleUpTo({
+      book,
+      targetChapterIndex: currentChapter,
+      promptProvider,
+      promptApiKey,
+    }).then((result) => {
+      if (!active || !result) return;
+      setStoryBible(result.bible);
+      setStoryEntities(result.entities);
+    });
+    return () => {
+      active = false;
+    };
+  }, [blob, book, currentChapter, promptProvider, promptApiKey]);
+
+  const handleGenerateEntityVisual = useCallback(
+    async (entity: StoryEntityRecord, customNote?: string) => {
+      if (!storyBible) return;
+      const updated = await renderStoryEntityVisual({
+        entity,
+        world: storyBible.world,
+        currentChapter,
+        pollinationsApiKey,
+        customNote,
+        onStatusChange: (next) => {
+          setStoryEntities((prev) => prev.map((e) => (e.id === next.id ? next : e)));
+          setActiveEntity((curr) => (curr?.id === next.id ? next : curr));
+        },
+      });
+      setStoryEntities((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      setActiveEntity((curr) => (curr?.id === updated.id ? updated : curr));
+    },
+    [storyBible, currentChapter, pollinationsApiKey],
+  );
+
+  // Quiet background portrait generator for up to 2 entities in the active chapter
+  useEffect(() => {
+    if (!storyBible || !navigator.onLine || bgRenderBusyRef.current) return;
+    const candidates = storyEntities
+      .filter((e) => e.firstSeenChapter <= currentChapter && !e.imageBlob && e.imageStatus === 'idle')
+      .slice(0, 2);
+    if (candidates.length === 0) return;
+
+    bgRenderBusyRef.current = true;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        for (const ent of candidates) {
+          if (controller.signal.aborted) break;
+          await renderStoryEntityVisual({
+            entity: ent,
+            world: storyBible.world,
+            currentChapter,
+            pollinationsApiKey,
+            signal: controller.signal,
+            onStatusChange: (next) => {
+              setStoryEntities((prev) => prev.map((e) => (e.id === next.id ? next : e)));
+              setActiveEntity((curr) => (curr?.id === next.id ? next : curr));
+            },
+          });
+        }
+      } finally {
+        bgRenderBusyRef.current = false;
+      }
+    })();
+
+    return () => {
+      controller.abort();
+      bgRenderBusyRef.current = false;
+    };
+  }, [storyBible, storyEntities, currentChapter, pollinationsApiKey]);
 
   const handleToggleChrome = useCallback(() => {
     setShowTypography(false);
@@ -192,6 +301,7 @@ export function ReaderView({
   const handleEpubLocation = useCallback(
     (loc: EpubLocationState) => {
       setPercentage(loc.percentage);
+      setCurrentChapter(loc.chapterIndex);
       if (loc.chapterLabel) setChapterLabel(loc.chapterLabel);
       void updateBookProgress(book.id, {
         cfi: loc.cfi,
@@ -208,6 +318,7 @@ export function ReaderView({
     (page: number, total: number) => {
       const pct = total > 0 ? Math.round((page / total) * 100) : 0;
       setPercentage(pct);
+      setCurrentChapter(Math.floor(Math.max(0, page - 1) / 5));
       setChapterLabel(`Page ${page} / ${total}`);
       void updateBookProgress(book.id, {
         pageNumber: page,
@@ -221,12 +332,37 @@ export function ReaderView({
     [book.id, onBookUpdated],
   );
 
-  const handleSelection = useCallback((sel: SelectionContext | null) => {
-    setSelection(sel);
-    if (sel) {
-      setShowTypography(false);
-    }
-  }, []);
+  const handleSelection = useCallback(
+    (sel: SelectionContext | null) => {
+      if (sel && sel.isSingleWord) {
+        // Check Story Bible first so tapping/selecting a Character or Place opens its X-Ray card
+        const entityHit = findStoryEntityByText(storyEntities, sel.text);
+        if (entityHit) {
+          setSelection(null);
+          setShowTypography(false);
+          setActiveEntity(entityHit);
+          return;
+        }
+      }
+      setSelection(sel);
+      if (sel) {
+        setShowTypography(false);
+      }
+    },
+    [storyEntities],
+  );
+
+  const handleEntityTap = useCallback(
+    (entityId: string) => {
+      const found = storyEntities.find((e) => e.id === entityId);
+      if (found) {
+        setSelection(null);
+        setShowTypography(false);
+        setActiveEntity(found);
+      }
+    },
+    [storyEntities],
+  );
 
   const epub = useEpubEngine({
     containerRef: epubContainerRef,
@@ -235,8 +371,11 @@ export function ReaderView({
     theme,
     typography,
     highlights,
+    entities: storyEntities,
+    xrayEnabled,
     onLocationChange: handleEpubLocation,
     onSelect: handleSelection,
+    onEntityTap: handleEntityTap,
     onCenterTap: handleToggleChrome,
     onScrollDown: handleScrollDown,
   });
@@ -264,6 +403,7 @@ export function ReaderView({
       if (e.key === 'Escape') {
         closeOverlayCleanly(() => {
           setSelection(null);
+          setActiveEntity(null);
           setShowTypography(false);
           setShowToc(false);
           setShowSearch(false);
@@ -432,6 +572,20 @@ export function ReaderView({
               </div>
 
               <div className="relative flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onXrayEnabledChange(!xrayEnabled)}
+                  title={xrayEnabled ? 'Entity X-Ray links ON' : 'Entity X-Ray links OFF'}
+                  aria-label="Toggle Entity X-Ray links"
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
+                    xrayEnabled
+                      ? 'bg-paper-accentSoft text-paper-accent'
+                      : 'text-paper-muted hover:bg-paper-surface hover:text-paper-ink'
+                  }`}
+                >
+                  <ScanEye className="h-4 w-4" />
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -687,6 +841,21 @@ export function ReaderView({
               if (book.format === 'epub') epub.clearSelection();
               else pdf.clearSelection();
             }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Single-Tap Character & Location Entity X-Ray Sheet */}
+      <AnimatePresence>
+        {activeEntity && (
+          <EntityXRaySheet
+            entity={activeEntity}
+            allEntities={storyEntities}
+            world={storyBible?.world ?? null}
+            currentChapter={currentChapter}
+            onSelectEntity={setActiveEntity}
+            onGenerateVisual={handleGenerateEntityVisual}
+            onClose={() => closeOverlayCleanly(() => setActiveEntity(null))}
           />
         )}
       </AnimatePresence>

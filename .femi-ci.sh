@@ -191,7 +191,7 @@ if command -v google-chrome >/dev/null 2>&1; then
       hasStarter: libraryState.text.includes("The Hound of the Baskervilles"),
     });
 
-    if (!libraryState.text.includes("FrameRead")) {
+    if (!libraryState.text.toUpperCase().includes("FRAMEREAD")) {
       throw new Error("FrameRead masthead did not render. Body: " + libraryState.text.slice(0, 400));
     }
     if (!libraryState.text.includes("The Hound of the Baskervilles")) {
@@ -201,38 +201,91 @@ if command -v google-chrome >/dev/null 2>&1; then
       throw new Error(`Mobile horizontal overflow detected: scrollWidth=${libraryState.scrollWidth} > innerWidth=${libraryState.innerWidth}`);
     }
 
-    // Open starter EPUB and verify epubjs iframe renders Chapter I
+    // Open Book Dossier and verify Swiss-editorial About + Cast & World Story Bible
+    await evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Cast & World"));
+      if (!btn) throw new Error("Cast & World button not found");
+      btn.click();
+    })()`);
+
+    let dossierOk = false;
+    for (let i = 0; i < 24; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      const text = await evalJs(`(() => document.body.innerText || "")()`);
+      if (text.includes("Sherlock Holmes") && text.includes("BASKERVILLES")) {
+        dossierOk = true;
+        break;
+      }
+    }
+    if (!dossierOk) {
+      throw new Error("Book Dossier did not render title and Story Bible entities.");
+    }
+    console.log("Mobile 390x844 Book Dossier + Story Bible verified.");
+
+    // Launch Reader from Dossier and verify epubjs iframe + single-tap X-Ray entity link
     await evalJs(`(() => {
       const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Open Edition") || b.textContent?.includes("Resume Reading"));
-      if (!btn) throw new Error("Open Edition button not found");
+      if (!btn) throw new Error("Open Edition button not found in Dossier");
       btn.click();
     })()`);
 
     let readerState = null;
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 36; i++) {
       await new Promise((r) => setTimeout(r, 250));
       readerState = await evalJs(`(() => {
         const iframe = document.querySelector("iframe");
         const iframeText = iframe?.contentDocument?.body?.innerText || "";
+        const entityLinks = iframe?.contentDocument?.querySelectorAll(".fr-entity-link")?.length || 0;
         return {
           hasIframe: Boolean(iframe),
           iframeHasChapter: iframeText.includes("Sherlock Holmes"),
+          entityLinks,
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
         };
       })()`);
-      if (readerState.iframeHasChapter) break;
+      if (readerState.iframeHasChapter && readerState.entityLinks > 0) break;
     }
 
-    console.log("Mobile 390x844 EPUB reader state:", readerState);
+    console.log("Mobile 390x844 EPUB reader + X-Ray state:", readerState);
     if (!readerState.hasIframe || !readerState.iframeHasChapter) {
       throw new Error("EPUB engine did not render Chapter I inside iframe. Errors: " + JSON.stringify(errors));
+    }
+    if (readerState.entityLinks === 0) {
+      throw new Error("X-Ray .fr-entity-link spans were not annotated inside EPUB iframe.");
     }
     if (readerState.scrollWidth > readerState.innerWidth + 1) {
       throw new Error(`Reader mobile overflow: scrollWidth=${readerState.scrollWidth} > innerWidth=${readerState.innerWidth}`);
     }
 
-    // Verify hardware/gesture Back returns to Library instead of leaving the app
+    // Single-tap an entity link inside iframe and verify Entity X-Ray Sheet opens with clothes/context
+    await evalJs(`(() => {
+      const iframe = document.querySelector("iframe");
+      const link = iframe?.contentDocument?.querySelector(".fr-entity-link");
+      if (!link) throw new Error("No .fr-entity-link found to tap");
+      link.click();
+    })()`);
+
+    let xrayOpened = false;
+    let lastBody = "";
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      lastBody = await evalJs(`(() => document.body.innerText || "")()`);
+      if (lastBody.toUpperCase().includes("CONTEXT IN STORY")) {
+        xrayOpened = true;
+        break;
+      }
+    }
+    if (!xrayOpened) {
+      throw new Error("Tapping .fr-entity-link did not open Entity X-Ray Sheet. Body: " + lastBody.slice(0, 400));
+    }
+    console.log("Single-tap Entity X-Ray Sheet verified.");
+
+    // Verify Back closes X-Ray sheet -> Back returns to Dossier -> Back returns to Library
+    await evalJs(`(() => { window.history.back(); })()`);
+    await new Promise((r) => setTimeout(r, 300));
+    await evalJs(`(() => { window.history.back(); })()`);
+    await new Promise((r) => setTimeout(r, 300));
     await evalJs(`(() => { window.history.back(); })()`);
     let backToLibrary = false;
     for (let i = 0; i < 20; i++) {
@@ -244,9 +297,9 @@ if command -v google-chrome >/dev/null 2>&1; then
       }
     }
     if (!backToLibrary) {
-      throw new Error("Back navigation from Reader did not return to Library Shelf.");
+      throw new Error("Back navigation stack (X-Ray -> Reader -> Dossier -> Library) did not return to Library Shelf.");
     }
-    console.log("Mobile Back navigation (Reader -> Library) verified.");
+    console.log("Full 4-level Android Back stack verified.");
 
     if (errors.length > 0) {
       throw new Error("Runtime/console errors encountered: " + JSON.stringify(errors));

@@ -3,16 +3,18 @@ import type {
   AppSettings,
   BookFileRecord,
   BookRecord,
+  BookStoryBibleRecord,
   DictionaryEntry,
   HighlightRecord,
   LinkedFolderRecord,
   PinnedSceneRecord,
   SavedWordRecord,
   SharedFileInboxItem,
+  StoryEntityRecord,
 } from '../types';
 
 export const DB_NAME = 'frameread-db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 interface StoredSettingsRecord extends AppSettings {
   id: 'app-settings';
@@ -68,6 +70,17 @@ interface FrameReadDB extends DBSchema {
     key: string;
     value: StoredSettingsRecord;
   };
+  storyBibles: {
+    key: string;
+    value: BookStoryBibleRecord;
+  };
+  storyEntities: {
+    key: string;
+    value: StoryEntityRecord;
+    indexes: {
+      'by-bookId': string;
+    };
+  };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -79,6 +92,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     columnWidth: 68,
   },
   pdfDarkInvert: true,
+  xrayEnabled: true,
   pollinationsApiKey: '',
   promptProvider: 'gemini',
   promptApiKey: '',
@@ -122,6 +136,13 @@ export function getDb(): Promise<IDBPDatabase<FrameReadDB>> {
         }
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('storyBibles')) {
+          db.createObjectStore('storyBibles', { keyPath: 'bookId' });
+        }
+        if (!db.objectStoreNames.contains('storyEntities')) {
+          const entities = db.createObjectStore('storyEntities', { keyPath: 'id' });
+          entities.createIndex('by-bookId', 'bookId', { unique: false });
         }
       },
     });
@@ -185,17 +206,54 @@ export async function updateBookProgress(
 
 export async function deleteBook(bookId: string): Promise<void> {
   const db = await getDb();
-  const tx = db.transaction(['books', 'bookFiles', 'highlights', 'savedWords', 'pinnedScenes'], 'readwrite');
+  const tx = db.transaction(
+    ['books', 'bookFiles', 'highlights', 'savedWords', 'pinnedScenes', 'storyBibles', 'storyEntities'],
+    'readwrite',
+  );
   await tx.objectStore('books').delete(bookId);
   await tx.objectStore('bookFiles').delete(bookId);
+  await tx.objectStore('storyBibles').delete(bookId);
 
-  for (const storeName of ['highlights', 'savedWords', 'pinnedScenes'] as const) {
+  for (const storeName of ['highlights', 'savedWords', 'pinnedScenes', 'storyEntities'] as const) {
     const idx = tx.objectStore(storeName).index('by-bookId');
     let cursor = await idx.openCursor(bookId);
     while (cursor) {
       await cursor.delete();
       cursor = await cursor.continue();
     }
+  }
+  await tx.done;
+}
+
+// ---- Story Bible & Entities ----
+
+export async function getStoryBible(bookId: string): Promise<BookStoryBibleRecord | undefined> {
+  const db = await getDb();
+  return db.get('storyBibles', bookId);
+}
+
+export async function saveStoryBible(record: BookStoryBibleRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('storyBibles', record);
+}
+
+export async function listStoryEntities(bookId: string): Promise<StoryEntityRecord[]> {
+  const db = await getDb();
+  const items = await db.getAllFromIndex('storyEntities', 'by-bookId', bookId);
+  return items.sort((a, b) => a.firstSeenChapter - b.firstSeenChapter || a.canonicalName.localeCompare(b.canonicalName));
+}
+
+export async function saveStoryEntity(entity: StoryEntityRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('storyEntities', entity);
+}
+
+export async function saveStoryEntitiesBulk(entities: StoryEntityRecord[]): Promise<void> {
+  if (entities.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('storyEntities', 'readwrite');
+  for (const entity of entities) {
+    await tx.objectStore('storyEntities').put(entity);
   }
   await tx.done;
 }
@@ -327,6 +385,7 @@ export async function getSettings(): Promise<AppSettings> {
       ...(saved.typography ?? {}),
     },
     pdfDarkInvert: saved.pdfDarkInvert ?? DEFAULT_SETTINGS.pdfDarkInvert,
+    xrayEnabled: saved.xrayEnabled ?? DEFAULT_SETTINGS.xrayEnabled,
     pollinationsApiKey: saved.pollinationsApiKey ?? '',
     promptProvider: saved.promptProvider ?? DEFAULT_SETTINGS.promptProvider,
     promptApiKey: saved.promptApiKey ?? '',

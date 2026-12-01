@@ -1,18 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  ArrowRight,
   BookOpen,
   FolderOpen,
   FolderSync,
   Loader2,
-  Moon,
+  Menu,
   Plus,
   RefreshCw,
   Search,
   Settings,
-  Sun,
   Trash2,
+  X,
 } from 'lucide-react';
 import { isDirectoryPickerSupported } from '../services/filePipeline';
 import type { BookRecord, FolderPermissionState, ReaderTheme } from '../types';
@@ -24,6 +23,7 @@ interface LibraryViewProps {
   linkedFolderName: string | null;
   syncing: boolean;
   statusBanner: string | null;
+  onOpenDossier: (book: BookRecord) => void;
   onOpenBook: (book: BookRecord) => void;
   onDeleteBook: (bookId: string) => Promise<void>;
   onLinkFolder: () => Promise<void>;
@@ -39,28 +39,27 @@ function CoverArtwork({ book }: { book: BookRecord }) {
       <img
         src={book.coverDataUrl}
         alt={book.title}
-        className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+        className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
       />
     );
   }
 
-  // Editorial typographic cover fallback when an EPUB/PDF has no embedded cover
   const isPdf = book.format === 'pdf';
   return (
     <div
       className={`flex h-full w-full flex-col justify-between p-4 ${
         isPdf
-          ? 'bg-gradient-to-b from-[#23252D] to-[#14151A] text-[#F4EFE4]'
-          : 'bg-gradient-to-b from-[#2A231E] to-[#181411] text-[#F6EFE2]'
+          ? 'bg-gradient-to-b from-[#23252D] to-[#111217] text-[#F4EFE4]'
+          : 'bg-gradient-to-b from-[#2B241E] to-[#14110E] text-[#F6EFE2]'
       }`}
     >
-      <span className="font-mono text-[9px] uppercase tracking-[0.22em] opacity-60">
-        {book.format.toUpperCase()} EDITION
+      <span className="font-mono text-[9px] uppercase tracking-[0.22em] text-[#E8CA68]">
+        {book.format.toUpperCase()}
       </span>
       <div className="space-y-1.5">
         <p className="line-clamp-3 font-serif text-base font-medium leading-snug">{book.title}</p>
-        <div className="h-[1px] w-8 bg-[#8B74FF]" />
-        <p className="line-clamp-1 text-[11px] opacity-75">{book.author}</p>
+        <div className="h-[1px] w-7 bg-[#E8CA68]" />
+        <p className="line-clamp-1 text-[11px] opacity-70">{book.author}</p>
       </div>
     </div>
   );
@@ -68,20 +67,20 @@ function CoverArtwork({ book }: { book: BookRecord }) {
 
 export function LibraryView({
   books,
-  theme,
   folderPermission,
   linkedFolderName,
   syncing,
   statusBanner,
+  onOpenDossier,
   onOpenBook,
   onDeleteBook,
   onLinkFolder,
   onSyncFolder,
   onImportFiles,
-  onCycleTheme,
   onOpenSettings,
 }: LibraryViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [pullStartY, setPullStartY] = useState<number | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
@@ -103,6 +102,8 @@ export function LibraryView({
     }
     return list;
   }, [books, searchQuery, formatFilter, sortBy]);
+
+  const collageBooks = books.slice(0, 4);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (window.scrollY <= 4 && e.touches.length === 1) {
@@ -131,133 +132,140 @@ export function LibraryView({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="min-h-screen bg-paper-bg text-paper-ink"
+      className="relative flex min-h-[100dvh] flex-col bg-[#060608] text-white"
     >
-      {/* Pull-to-refresh hairline indicator */}
+      {/* Warm golden-amber radial glow on pitch-black upper stage (Dribbble BookVerse signature) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-[560px]"
+        style={{
+          background:
+            'radial-gradient(circle at 20% 34%, rgba(196, 158, 22, 0.34) 0%, rgba(118, 92, 10, 0.12) 34%, transparent 66%)',
+        }}
+      />
+
+      {/* Pull-to-refresh indicator */}
       {pullDistance > 8 && (
         <div
           style={{ height: `${pullDistance}px` }}
-          className="flex items-center justify-center overflow-hidden text-xs text-paper-muted transition-[height]"
+          className="relative z-20 flex items-center justify-center overflow-hidden text-xs text-white/75"
         >
-          <RefreshCw
-            className={`mr-2 h-3.5 w-3.5 ${pullDistance >= 56 ? 'text-paper-accent' : ''}`}
-          />
+          <RefreshCw className={`mr-2 h-3.5 w-3.5 ${pullDistance >= 56 ? 'text-[#E8CA68]' : ''}`} />
           <span className="font-mono text-[11px]">
             {pullDistance >= 56 ? 'Release to sync books folder' : 'Pull to sync new books'}
           </span>
         </div>
       )}
 
-      {/* Editorial Masthead */}
-      <header className="sticky top-0 z-30 border-b border-paper-hairline glass-surface pt-safe">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-serif text-2xl font-medium tracking-tight text-paper-ink">
-              FrameRead
-            </span>
-            <span className="hidden font-mono text-[10px] uppercase tracking-[0.2em] text-paper-muted sm:inline">
-              Offline Library
-            </span>
+      {/* Minimal Top Bar: Circular Menu | Centered FRAMEREAD | Circular Settings */}
+      <header className="relative z-30 pt-safe">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-8">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Open library menu"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/[0.04] text-white transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+            >
+              {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                  className="absolute left-0 top-12 z-40 w-64 rounded-2xl border border-white/15 bg-[#121216]/95 p-2 shadow-popover backdrop-blur-xl"
+                >
+                  {canPickFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void onLinkFolder();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-white transition hover:bg-white/10"
+                    >
+                      <FolderOpen className="h-4 w-4 text-[#E8CA68]" />
+                      <span className="truncate">
+                        {linkedFolderName ? `Folder: ${linkedFolderName}` : 'Link Downloads / Books Folder'}
+                      </span>
+                    </button>
+                  )}
+
+                  {linkedFolderName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void onSyncFolder(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-white transition hover:bg-white/10"
+                    >
+                      <RefreshCw className={`h-4 w-4 text-[#E8CA68] ${syncing ? 'animate-spin' : ''}`} />
+                      <span>Sync Linked Folder Now</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-white transition hover:bg-white/10"
+                  >
+                    <Plus className="h-4 w-4 text-[#E8CA68]" />
+                    <span>Import EPUB / PDF Files</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {canPickFolder && (
-              <button
-                type="button"
-                onClick={() => void onLinkFolder()}
-                disabled={syncing}
-                className="inline-flex items-center gap-1.5 rounded-full border border-paper-hairline bg-paper-bg px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-paper-accent" />
-                <span className="hidden sm:inline">
-                  {linkedFolderName ? `Folder: ${linkedFolderName}` : 'Link Downloads / Books Folder'}
-                </span>
-                <span className="sm:hidden">{linkedFolderName ? 'Folder' : 'Link Folder'}</span>
-              </button>
-            )}
+          <span className="font-sans text-sm font-semibold tracking-[0.26em] text-white">
+            FRAMEREAD
+          </span>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-paper-ink px-3.5 py-1.5 text-xs font-medium text-paper-bg transition hover:opacity-90"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Import</span>
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".epub,.pdf,application/epub+zip,application/pdf"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files && e.target.files.length > 0) {
-                  void onImportFiles(e.target.files);
-                  e.target.value = '';
-                }
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={onCycleTheme}
-              aria-label="Switch reading theme"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted transition hover:border-paper-accent hover:text-paper-ink"
-            >
-              {theme === 'obsidian' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Open settings"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted transition hover:border-paper-accent hover:text-paper-ink"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open settings"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/[0.06] text-white transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6 pb-20 sm:px-8 sm:py-10">
-        {/* One-tap permission re-confirmation / sync pill */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".epub,.pdf,application/epub+zip,application/pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void onImportFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      {/* UPPER DARK STAGE: Sync Pill + Overlapping Editorial Cover Collage */}
+      <section className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-1 sm:px-8">
+        {/* One-tap permission re-confirmation pill */}
         {linkedFolderName && (folderPermission === 'prompt' || folderPermission === 'denied') && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6 flex justify-center sm:justify-start"
-          >
+          <div className="mb-4 flex justify-center">
             <button
               type="button"
               onClick={() => void onSyncFolder(true)}
               disabled={syncing}
-              className="inline-flex items-center gap-2 rounded-full border border-paper-accent/40 bg-paper-accentSoft px-4 py-2 text-xs font-medium text-paper-accent transition hover:bg-paper-accent hover:text-white"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E8CA68]/45 bg-[#E8CA68]/15 px-4 py-1.5 text-xs font-medium text-[#E8CA68] transition hover:bg-[#E8CA68] hover:text-black"
             >
-              {syncing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FolderSync className="h-3.5 w-3.5" />
-              )}
+              {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderSync className="h-3.5 w-3.5" />}
               <span>Tap to Sync New Books from &ldquo;{linkedFolderName}&rdquo;</span>
-            </button>
-          </motion.div>
-        )}
-
-        {/* Quiet sync status bar when linked and granted */}
-        {linkedFolderName && folderPermission === 'granted' && (
-          <div className="mb-6 flex items-center justify-between border-b border-paper-hairline pb-3 text-xs text-paper-muted">
-            <span className="truncate font-mono text-[11px]">
-              Linked folder · {linkedFolderName}
-            </span>
-            <button
-              type="button"
-              onClick={() => void onSyncFolder(false)}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 font-mono text-[11px] text-paper-ink transition hover:text-paper-accent"
-            >
-              <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin text-paper-accent' : ''}`} />
-              <span>{syncing ? 'Scanning...' : 'Sync now'}</span>
             </button>
           </div>
         )}
@@ -266,110 +274,160 @@ export function LibraryView({
           <motion.div
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            className="mb-6 rounded-xl border border-paper-hairline bg-paper-surface/75 px-4 py-2.5 font-mono text-[11px] text-paper-ink"
+            className="mx-auto mb-4 max-w-md rounded-full border border-white/15 bg-white/10 px-4 py-2 text-center font-mono text-[11px] text-white"
           >
             {statusBanner}
           </motion.div>
         )}
 
-        {/* Continue Reading Editorial Feature */}
+        {/* Asymmetric Overlapping Cover Collage matching Dribbble Screen 1 */}
         {continueBook && (
-          <section className="mb-10 border-b border-paper-hairline pb-10">
-            <div className="mb-4 flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-paper-muted">
-                {continueBook.lastOpenedAt ? 'Continue Reading' : 'Ready on Your Desk'}
-              </span>
-              <span className="font-mono text-[11px] text-paper-muted">
-                {continueBook.format.toUpperCase()} · {continueBook.percentage}%
-              </span>
-            </div>
-
-            <div className="grid items-center gap-6 sm:grid-cols-[164px_1fr] sm:gap-8">
-              <button
-                type="button"
-                onClick={() => onOpenBook(continueBook)}
-                className="group relative mx-auto aspect-[2/3] w-40 overflow-hidden rounded-lg border border-paper-hairline shadow-book sm:mx-0 sm:w-full"
-              >
-                <CoverArtwork book={continueBook} />
-                <div className="pointer-events-none absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-black/25 to-transparent" />
-              </button>
-
-              <div className="space-y-4 text-center sm:text-left">
-                <div>
-                  {continueBook.isStarter && (
-                    <span className="mb-2 inline-block rounded-full border border-paper-hairline bg-paper-surface px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-paper-muted">
-                      Starter Classic · Pre-Loaded
-                    </span>
-                  )}
-                  <h1 className="font-serif text-3xl font-medium tracking-tight text-paper-ink sm:text-4xl">
-                    {continueBook.title}
-                  </h1>
-                  <p className="mt-1 text-sm text-paper-muted">{continueBook.author}</p>
-                </div>
-
-                {/* Progress hairline */}
-                <div className="mx-auto max-w-sm sm:mx-0">
-                  <div className="h-[2px] w-full overflow-hidden rounded-full bg-paper-hairline">
-                    <div
-                      style={{ width: `${Math.max(2, continueBook.percentage)}%` }}
-                      className="h-full bg-paper-accent transition-all"
-                    />
-                  </div>
-                  <p className="mt-1.5 font-mono text-[10px] text-paper-muted">
-                    {continueBook.format === 'pdf' && continueBook.totalPages
-                      ? `Page ${continueBook.pageNumber} of ${continueBook.totalPages}`
-                      : continueBook.percentage > 0
-                        ? `${continueBook.percentage}% completed`
-                        : 'Select a word for context definitions · highlight a passage to visualize'}
+          <div className="mx-auto max-w-md sm:max-w-2xl">
+            <div className="relative mx-auto flex min-h-[268px] items-center justify-center sm:min-h-[300px]">
+              {/* Secondary overlapping covers when library has multiple books, or ambient poster cards on first run */}
+              {collageBooks[1] ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenDossier(collageBooks[1])}
+                  className="group absolute left-1 top-3 z-10 aspect-[2/3] w-[124px] -rotate-3 overflow-hidden rounded-2xl border border-white/15 bg-[#15151A] shadow-2xl transition duration-300 hover:z-30 hover:scale-105 sm:left-16 sm:w-[152px]"
+                >
+                  <CoverArtwork book={collageBooks[1]} />
+                </button>
+              ) : (
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => e.key === 'Enter' && fileInputRef.current?.click()}
+                  className="absolute left-2 top-5 z-10 flex aspect-[2/3] w-[118px] -rotate-6 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-[#2B1F16] to-[#121015] p-3.5 opacity-80 transition hover:opacity-100 sm:left-16 sm:w-[144px]"
+                >
+                  <span className="font-mono text-[9px] uppercase tracking-widest text-[#E8CA68]">
+                    + ADD BOOK
+                  </span>
+                  <p className="font-sans text-xs font-semibold uppercase leading-tight text-white/85">
+                    Import EPUB or PDF
                   </p>
                 </div>
+              )}
 
-                <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
-                  <button
-                    type="button"
-                    onClick={() => onOpenBook(continueBook)}
-                    className="inline-flex items-center gap-2 rounded-full bg-paper-accent px-5 py-2.5 text-sm font-medium text-white transition hover:opacity-92"
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    <span>{continueBook.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-
-                  {canPickFolder && !linkedFolderName && (
-                    <button
-                      type="button"
-                      onClick={() => void onLinkFolder()}
-                      className="inline-flex items-center gap-2 rounded-full border border-paper-hairline px-4 py-2.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-paper-accent" />
-                      <span>Link Downloads / Books Folder</span>
-                    </button>
-                  )}
+              {collageBooks[2] ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenDossier(collageBooks[2])}
+                  className="group absolute right-1 top-6 z-10 aspect-[2/3] w-[124px] rotate-3 overflow-hidden rounded-2xl border border-white/15 bg-[#15151A] shadow-2xl transition duration-300 hover:z-30 hover:scale-105 sm:right-16 sm:w-[152px]"
+                >
+                  <CoverArtwork book={collageBooks[2]} />
+                </button>
+              ) : (
+                <div
+                  onClick={() => (canPickFolder ? void onLinkFolder() : fileInputRef.current?.click())}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) =>
+                    e.key === 'Enter' && (canPickFolder ? void onLinkFolder() : fileInputRef.current?.click())
+                  }
+                  className="absolute right-2 top-8 z-10 flex aspect-[2/3] w-[118px] rotate-6 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-[#2E2610] to-[#111114] p-3.5 opacity-80 transition hover:opacity-100 sm:right-16 sm:w-[144px]"
+                >
+                  <span className="font-mono text-[9px] uppercase tracking-widest text-[#E8CA68]">
+                    AUTO-SYNC
+                  </span>
+                  <p className="font-sans text-xs font-semibold uppercase leading-tight text-white/85">
+                    {linkedFolderName ? linkedFolderName : 'Link Books Folder'}
+                  </p>
                 </div>
+              )}
+
+              {/* Featured Center Poster Cover */}
+              <button
+                type="button"
+                onClick={() => onOpenDossier(continueBook)}
+                className="group relative z-20 aspect-[2/3] w-[166px] overflow-hidden rounded-2xl border border-white/20 bg-[#15151A] shadow-[0_26px_65px_-12px_rgba(0,0,0,0.9)] transition duration-300 hover:scale-[1.03] sm:w-[188px]"
+              >
+                <CoverArtwork book={continueBook} />
+                <span className="absolute right-2.5 top-2.5 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#E8CA68] backdrop-blur-sm">
+                  {continueBook.percentage}%
+                </span>
+              </button>
+            </div>
+
+            {/* Featured Title & Direct Read / Dossier Actions */}
+            <div className="mt-4 text-center">
+              <h1 className="font-serif text-2xl font-medium tracking-tight text-white sm:text-3xl">
+                {continueBook.title}
+              </h1>
+              <p className="mt-0.5 text-xs text-white/55">{continueBook.author}</p>
+
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenBook(continueBook)}
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-black transition hover:bg-[#E8CA68]"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>{continueBook.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenDossier(continueBook)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-4 py-2.5 text-xs font-medium text-white transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+                >
+                  <span>Cast &amp; World</span>
+                </button>
               </div>
             </div>
-          </section>
+          </div>
         )}
+      </section>
 
-        {/* Shelf Header + Search/Filter */}
-        <section>
-          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-serif text-xl font-medium tracking-tight">Library Shelf</h2>
-            <span className="font-mono text-[11px] text-paper-muted">
-              {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
-            </span>
+      {/* LOWER CRISP WHITE ROUNDED TRAY (Dribbble Screen 1 signature bottom sheet) */}
+      <section className="relative z-20 mt-auto flex-1 rounded-t-[30px] bg-white px-5 pb-16 pt-6 text-[#111114] shadow-[0_-18px_50px_rgba(0,0,0,0.45)] sm:px-8">
+        <div className="mx-auto max-w-5xl">
+          {/* Tray Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="font-sans text-lg font-bold tracking-tight text-[#111114] sm:text-xl">
+                Library Shelf
+              </h2>
+              <span className="font-mono text-[11px] text-[#6E6A63]">
+                {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {canPickFolder && !linkedFolderName && (
+                <button
+                  type="button"
+                  onClick={() => void onLinkFolder()}
+                  className="hidden items-center gap-1.5 rounded-full border border-[#E6E2D8] px-3 py-1.5 text-xs font-medium text-[#111114] transition hover:border-[#111114] sm:inline-flex"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Link Folder</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#111114] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2C2C32]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Import</span>
+              </button>
+            </div>
           </div>
 
+          {/* Search & Format Filters */}
           {books.length > 0 && (
-            <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-paper-muted" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7A766E]" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search title or author..."
-                  className="w-full rounded-full border border-paper-hairline bg-paper-surface/55 py-1.5 pl-9 pr-3 text-xs text-paper-ink outline-none focus:border-paper-accent"
+                  className="w-full rounded-full border border-[#E6E2D8] bg-[#F7F6F3] py-1.5 pl-9 pr-3 text-xs text-[#111114] placeholder:text-[#8E8A82] outline-none focus:border-[#111114]"
                 />
               </div>
 
@@ -381,8 +439,8 @@ export function LibraryView({
                     onClick={() => setFormatFilter(fmt)}
                     className={`rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-wider transition ${
                       formatFilter === fmt
-                        ? 'bg-paper-ink text-paper-bg'
-                        : 'border border-paper-hairline text-paper-muted hover:text-paper-ink'
+                        ? 'bg-[#111114] text-white'
+                        : 'border border-[#E6E2D8] text-[#6E6A63] hover:text-[#111114]'
                     }`}
                   >
                     {fmt}
@@ -391,7 +449,7 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => setSortBy((s) => (s === 'recent' ? 'title' : 'recent'))}
-                  className="rounded-full border border-paper-hairline px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-paper-muted transition hover:border-paper-accent hover:text-paper-ink"
+                  className="rounded-full border border-[#E6E2D8] px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#6E6A63] transition hover:border-[#111114] hover:text-[#111114]"
                 >
                   Sort: {sortBy}
                 </button>
@@ -399,30 +457,33 @@ export function LibraryView({
             </div>
           )}
 
+          {/* Horizontal Poster Strip on Mobile / Editorial Grid on Desktop */}
           {filteredBooks.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-paper-hairline px-6 py-14 text-center">
-              <p className="font-serif text-xl text-paper-ink">
+            <div className="mt-6 rounded-2xl border border-dashed border-[#DFDCD4] px-6 py-12 text-center">
+              <p className="font-serif text-lg text-[#111114]">
                 {books.length === 0 ? 'Your shelf is quiet' : 'No matching volumes'}
               </p>
-              <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-paper-muted">
+              <p className="mx-auto mt-1 max-w-sm text-xs text-[#6E6A63]">
                 {books.length === 0
-                  ? 'Import .epub or .pdf files, link your local Downloads or Books folder, or share any book directly to FrameRead from Android.'
-                  : 'Try clearing your search or switching the format filter.'}
+                  ? 'Import .epub or .pdf files, link your local Downloads folder, or share any book from Android.'
+                  : 'Try clearing your search or format filter.'}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 md:grid-cols-4">
+            <div className="mt-5 flex gap-4 overflow-x-auto pb-2 snap-x sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible md:grid-cols-4">
               {filteredBooks.map((book) => (
-                <article key={book.id} className="group flex flex-col">
+                <article
+                  key={book.id}
+                  className="group flex w-[138px] shrink-0 snap-start flex-col sm:w-auto"
+                >
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={() => onOpenBook(book)}
-                      className="relative block aspect-[2/3] w-full overflow-hidden rounded-lg border border-paper-hairline bg-paper-surface shadow-book transition duration-300 group-hover:-translate-y-0.5"
+                      onClick={() => onOpenDossier(book)}
+                      className="relative block aspect-[2/3] w-full overflow-hidden rounded-2xl border border-black/10 bg-[#F2F0EB] shadow-md transition duration-300 group-hover:-translate-y-0.5"
                     >
                       <CoverArtwork book={book} />
-                      <div className="pointer-events-none absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/25 to-transparent" />
-                      <span className="absolute right-2 top-2 rounded-full bg-black/65 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-white backdrop-blur-sm">
+                      <span className="absolute right-2 top-2 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-white">
                         {book.format}
                       </span>
                     </button>
@@ -434,7 +495,7 @@ export function LibraryView({
                         void onDeleteBook(book.id);
                       }}
                       aria-label={`Remove ${book.title}`}
-                      className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-600 group-hover:opacity-100 focus:opacity-100"
+                      className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 backdrop-blur-sm transition hover:bg-red-600 group-hover:opacity-100 focus:opacity-100"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -442,21 +503,21 @@ export function LibraryView({
 
                   <button
                     type="button"
-                    onClick={() => onOpenBook(book)}
-                    className="mt-3 text-left"
+                    onClick={() => onOpenDossier(book)}
+                    className="mt-2.5 text-left"
                   >
-                    <h3 className="line-clamp-2 font-serif text-[15px] font-medium leading-snug text-paper-ink group-hover:text-paper-accent">
+                    <h3 className="line-clamp-2 font-sans text-xs font-semibold leading-snug text-[#111114] group-hover:text-[#5B3DF5] sm:text-sm">
                       {book.title}
                     </h3>
-                    <p className="mt-0.5 truncate text-xs text-paper-muted">{book.author}</p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <div className="h-[2px] flex-1 overflow-hidden rounded-full bg-paper-hairline">
+                    <p className="mt-0.5 truncate text-[11px] text-[#7A766E]">{book.author}</p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-[#EAE7E0]">
                         <div
                           style={{ width: `${book.percentage}%` }}
-                          className="h-full bg-paper-accent"
+                          className="h-full rounded-full bg-[#111114]"
                         />
                       </div>
-                      <span className="font-mono text-[10px] text-paper-muted">
+                      <span className="font-mono text-[10px] text-[#7A766E]">
                         {book.percentage}%
                       </span>
                     </div>
@@ -465,8 +526,8 @@ export function LibraryView({
               ))}
             </div>
           )}
-        </section>
-      </main>
+        </div>
+      </section>
     </div>
   );
 }

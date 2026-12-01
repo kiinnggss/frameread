@@ -30,9 +30,12 @@ import type {
   TypographySettings,
 } from './types';
 
-// Code-split heavy document engines (epubjs, pdfjs-dist, compromise) out of initial Library load
+// Code-split heavy document engines & Story Bible Dossier out of initial Library load
 const ReaderView = lazy(() =>
   import('./components/ReaderView').then((mod) => ({ default: mod.ReaderView })),
+);
+const BookDossierView = lazy(() =>
+  import('./components/BookDossierView').then((mod) => ({ default: mod.BookDossierView })),
 );
 
 const THEME_META_COLORS: Record<ReaderTheme, string> = {
@@ -46,6 +49,7 @@ const THEME_CYCLE: ReaderTheme[] = ['paper', 'sepia', 'obsidian'];
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [books, setBooks] = useState<BookRecord[]>([]);
+  const [dossierBook, setDossierBook] = useState<BookRecord | null>(null);
   const [activeBook, setActiveBook] = useState<BookRecord | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -64,14 +68,14 @@ export function App() {
     }, 4500);
   }, []);
 
-  // Apply active theme to <html> and mobile status bar <meta name="theme-color">
+  // Apply reading theme to <html> and mobile status bar <meta name="theme-color">
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
     const meta = document.getElementById('meta-theme-color');
     if (meta) {
-      meta.setAttribute('content', THEME_META_COLORS[settings.theme]);
+      meta.setAttribute('content', activeBook ? THEME_META_COLORS[settings.theme] : '#060608');
     }
-  }, [settings.theme]);
+  }, [settings.theme, activeBook]);
 
   const refreshLibrary = useCallback(async () => {
     const all = await listBooks();
@@ -79,7 +83,7 @@ export function App() {
     return all;
   }, []);
 
-  // Seed root library history entry and handle Android hardware/gesture Back cleanly
+  // Clean 4-level Android Back history stack: library -> dossier -> reader -> reader-overlay
   useEffect(() => {
     if (!window.history.state?.frView) {
       window.history.replaceState({ frView: 'library' }, '');
@@ -90,10 +94,17 @@ export function App() {
       if (!view || view === 'library') {
         setShowSettings(false);
         setActiveBook(null);
+        setDossierBook(null);
         void refreshLibrary();
       } else if (view === 'settings') {
         setActiveBook(null);
+        setDossierBook(null);
         setShowSettings(true);
+      } else if (view === 'dossier' && typeof e.state?.bookId === 'string') {
+        setShowSettings(false);
+        setActiveBook(null);
+        const match = booksRef.current.find((b) => b.id === e.state.bookId) ?? null;
+        setDossierBook(match);
       } else if (view === 'reader' && typeof e.state?.bookId === 'string') {
         setShowSettings(false);
         setActiveBook((curr) => {
@@ -106,6 +117,15 @@ export function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [refreshLibrary]);
+
+  const handleOpenDossier = useCallback((book: BookRecord) => {
+    if (window.history.state?.frView !== 'dossier' || window.history.state?.bookId !== book.id) {
+      window.history.pushState({ frView: 'dossier', bookId: book.id }, '');
+    }
+    setShowSettings(false);
+    setActiveBook(null);
+    setDossierBook(book);
+  }, []);
 
   const handleOpenBook = useCallback(async (book: BookRecord) => {
     const updated = (await updateBookProgress(book.id, { lastOpenedAt: Date.now() })) ?? book;
@@ -120,7 +140,7 @@ export function App() {
     });
   }, []);
 
-  const handleReturnToLibrary = useCallback(() => {
+  const handleReturnFromReader = useCallback(() => {
     const view = window.history.state?.frView;
     if (view === 'reader') {
       window.history.back();
@@ -128,6 +148,15 @@ export function App() {
       window.history.go(-2);
     } else {
       setActiveBook(null);
+      void refreshLibrary();
+    }
+  }, [refreshLibrary]);
+
+  const handleReturnFromDossier = useCallback(() => {
+    if (window.history.state?.frView === 'dossier') {
+      window.history.back();
+    } else {
+      setDossierBook(null);
       void refreshLibrary();
     }
   }, [refreshLibrary]);
@@ -168,7 +197,6 @@ export function App() {
       if (!active) return;
       setBooks(currentBooks);
 
-      // 1. Consume files dropped by offline Service Worker /share-target
       const sharedBooks = await consumeSharedInbox();
       if (sharedBooks.length > 0 && active) {
         await refreshLibrary();
@@ -184,7 +212,6 @@ export function App() {
         return;
       }
 
-      // 2. Check persisted FileSystemDirectoryHandle permission
       const folderStatus = await checkLinkedFolderPermission();
       if (!active) return;
       setFolderPermission(folderStatus.state);
@@ -210,7 +237,6 @@ export function App() {
 
     void boot();
 
-    // 3. Register OS "Open With" launchQueue consumer (Android Files / Desktop)
     registerLaunchQueueConsumer((launchedBook) => {
       void refreshLibrary();
       void handleOpenBook(launchedBook);
@@ -310,7 +336,7 @@ export function App() {
         const result = await ingestSelectedFiles(files);
         await refreshLibrary();
         if (result.addedBooks.length === 1) {
-          await handleOpenBook(result.addedBooks[0]);
+          handleOpenDossier(result.addedBooks[0]);
         } else if (result.addedBooks.length > 1) {
           showTransientBanner(`Imported ${result.addedBooks.length} books to your offline library.`);
         } else if (result.skippedDuplicates > 0) {
@@ -322,21 +348,23 @@ export function App() {
         setSyncing(false);
       }
     },
-    [handleOpenBook, refreshLibrary, showTransientBanner],
+    [handleOpenDossier, refreshLibrary, showTransientBanner],
   );
 
   const handleDeleteBook = useCallback(async (bookId: string) => {
     await deleteBook(bookId);
     setBooks((prev) => prev.filter((b) => b.id !== bookId));
     setActiveBook((curr) => (curr?.id === bookId ? null : curr));
+    setDossierBook((curr) => (curr?.id === bookId ? null : curr));
   }, []);
 
   const handleBookUpdated = useCallback((updated: BookRecord) => {
     setBooks((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+    setDossierBook((curr) => (curr?.id === updated.id ? updated : curr));
   }, []);
 
   return (
-    <div className="paper-grain min-h-screen bg-paper-bg text-paper-ink">
+    <div className="paper-grain min-h-screen bg-[#060608] text-paper-ink">
       {activeBook ? (
         <Suspense
           fallback={
@@ -353,14 +381,36 @@ export function App() {
             theme={settings.theme}
             typography={settings.typography}
             pdfDarkInvert={settings.pdfDarkInvert}
+            xrayEnabled={settings.xrayEnabled}
             pollinationsApiKey={settings.pollinationsApiKey}
             promptProvider={settings.promptProvider}
             promptApiKey={settings.promptApiKey}
             onThemeChange={(theme) => void handleUpdateSettings({ theme })}
             onTypographyChange={handleUpdateTypography}
             onPdfDarkInvertChange={(pdfDarkInvert) => void handleUpdateSettings({ pdfDarkInvert })}
+            onXrayEnabledChange={(xrayEnabled) => void handleUpdateSettings({ xrayEnabled })}
             onBookUpdated={handleBookUpdated}
-            onBack={handleReturnToLibrary}
+            onBack={handleReturnFromReader}
+          />
+        </Suspense>
+      ) : dossierBook ? (
+        <Suspense
+          fallback={
+            <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-[#060608] text-white">
+              <Loader2 className="h-5 w-5 animate-spin text-[#E8CA68]" />
+              <p className="font-mono text-[11px] uppercase tracking-widest text-white/55">
+                Loading Dossier...
+              </p>
+            </div>
+          }
+        >
+          <BookDossierView
+            book={dossierBook}
+            pollinationsApiKey={settings.pollinationsApiKey}
+            promptProvider={settings.promptProvider}
+            promptApiKey={settings.promptApiKey}
+            onStartReading={() => void handleOpenBook(dossierBook)}
+            onBack={handleReturnFromDossier}
           />
         </Suspense>
       ) : (
@@ -371,6 +421,7 @@ export function App() {
           linkedFolderName={linkedFolderName}
           syncing={syncing}
           statusBanner={statusBanner}
+          onOpenDossier={handleOpenDossier}
           onOpenBook={(b) => void handleOpenBook(b)}
           onDeleteBook={handleDeleteBook}
           onLinkFolder={handleLinkFolder}
