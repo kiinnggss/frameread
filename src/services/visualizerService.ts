@@ -384,31 +384,33 @@ export async function enhanceScenePromptWithDirector(options: {
 
   if (navigator.onLine && key) {
     if (options.promptProvider === 'gemini') {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: DIRECTOR_SYSTEM_PROMPT }] },
-              contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-              generationConfig: { temperature: 0.65, maxOutputTokens: 140 },
-            }),
-            signal: options.signal,
-          },
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          };
-          const text = cleanDirectorOutput(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
-          if (text.length > 20) {
-            return { prompt: text, providerLabel: 'Gemini Director' };
+      for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: DIRECTOR_SYSTEM_PROMPT }] },
+                contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+                generationConfig: { temperature: 0.65, maxOutputTokens: 160 },
+              }),
+              signal: options.signal,
+            },
+          );
+          if (res.ok) {
+            const data = (await res.json()) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            const text = cleanDirectorOutput(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
+            if (text.length > 20) {
+              return { prompt: text, providerLabel: `Gemini (${model.replace('gemini-', '')})` };
+            }
           }
+        } catch {
+          if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         }
-      } catch {
-        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       }
     } else if (options.promptProvider === 'groq') {
       try {

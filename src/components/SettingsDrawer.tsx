@@ -1,6 +1,17 @@
 import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Download, FolderX, KeyRound, ShieldCheck, Upload, Wand2, X } from 'lucide-react';
+import {
+  Check,
+  Download,
+  ExternalLink,
+  FolderX,
+  KeyRound,
+  Loader2,
+  ShieldCheck,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
 import {
   exportReaderBackup,
   importReaderBackup,
@@ -31,11 +42,111 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const [apiKey, setApiKey] = useState(settings.pollinationsApiKey);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [testingPollinations, setTestingPollinations] = useState(false);
+  const [pollinationsTestMsg, setPollinationsTestMsg] = useState<string | null>(null);
   const [promptProvider, setPromptProvider] = useState<PromptProvider>(settings.promptProvider);
   const [promptKey, setPromptKey] = useState(settings.promptApiKey);
   const [promptSavedNotice, setPromptSavedNotice] = useState(false);
+  const [testingPrompt, setTestingPrompt] = useState(false);
+  const [promptTestMsg, setPromptTestMsg] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleTestPromptKey = async () => {
+    const trimmed = promptKey.trim();
+    if (!trimmed) {
+      setPromptTestMsg('Paste a key first to test it.');
+      return;
+    }
+    setTestingPrompt(true);
+    setPromptTestMsg(null);
+    try {
+      if (promptProvider === 'gemini') {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(trimmed)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+              generationConfig: { maxOutputTokens: 8 },
+            }),
+          },
+        );
+        if (res.ok) {
+          await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
+          setPromptTestMsg('Gemini 2.5 Flash connected and saved.');
+        } else {
+          const fallback = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(trimmed)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+                generationConfig: { maxOutputTokens: 8 },
+              }),
+            },
+          );
+          if (fallback.ok) {
+            await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
+            setPromptTestMsg('Gemini 2.0 Flash connected and saved.');
+          } else {
+            setPromptTestMsg(`Gemini rejected key (HTTP ${fallback.status}).`);
+          }
+        }
+      } else {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${trimmed}`,
+          },
+          body: JSON.stringify({
+            model: 'llama-3.1-8b-instant',
+            max_tokens: 8,
+            messages: [{ role: 'user', content: 'Reply with OK' }],
+          }),
+        });
+        if (res.ok) {
+          await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
+          setPromptTestMsg('Groq connected and saved.');
+        } else {
+          setPromptTestMsg(`Groq rejected key (HTTP ${res.status}).`);
+        }
+      }
+    } catch {
+      setPromptTestMsg('Network error testing key. Check your connection.');
+    } finally {
+      setTestingPrompt(false);
+    }
+  };
+
+  const handleTestPollinationsKey = async () => {
+    const trimmed = apiKey.trim();
+    if (!trimmed) {
+      setPollinationsTestMsg('Paste a Pollinations key first to test it.');
+      return;
+    }
+    setTestingPollinations(true);
+    setPollinationsTestMsg(null);
+    try {
+      const res = await fetch(
+        'https://gen.pollinations.ai/image/minimal%20paper%20lantern?width=256&height=256&seed=1&model=flux',
+        { headers: { Authorization: `Bearer ${trimmed}` } },
+      );
+      if (res.ok) {
+        await onUpdateSettings({ pollinationsApiKey: trimmed });
+        setPollinationsTestMsg('Pollinations Flux connected and saved.');
+      } else {
+        setPollinationsTestMsg(`Pollinations returned HTTP ${res.status}.`);
+      }
+    } catch {
+      setPollinationsTestMsg('Network error testing Pollinations key.');
+    } finally {
+      setTestingPollinations(false);
+    }
+  };
 
   const handleExportBackup = async () => {
     try {
@@ -145,62 +256,48 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          {/* Tier 3: Optional BYOK Pollinations Key */}
+          {/* Recommended Free Combo: Story Bible & Director Key (Gemini / Groq) */}
           <section className="space-y-2.5 border-t border-paper-hairline pt-5">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
-              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
-                Tier 3 · Optional Pollinations Key
-              </h3>
-            </div>
-            <p className="text-xs leading-relaxed text-paper-muted">
-              Never required. FrameRead already runs keyless Pollinations with automatic AI Horde and Wikimedia Commons fallbacks. Enter a free personal key from{' '}
-              <span className="font-mono text-paper-ink">gen.pollinations.ai</span> for faster, unwatermarked renders.
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Optional key (stored locally only)"
-                autoComplete="off"
-                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
-              />
-              <button
-                type="button"
-                onClick={() => void handleSaveKey()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3.5 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wand2 className="h-3.5 w-3.5 text-paper-accent" />
+                <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                  Story Bible &amp; Director AI
+                </h3>
+              </div>
+              <a
+                href={
+                  promptProvider === 'gemini'
+                    ? 'https://aistudio.google.com/apikey'
+                    : 'https://console.groq.com/keys'
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
               >
-                {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
-                <span>{savedNotice ? 'Saved' : 'Save'}</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Optional 1-Click Prompt Director Key (Gemini / Groq free tiers) */}
-          <section className="space-y-2.5 border-t border-paper-hairline pt-5">
-            <div className="flex items-center gap-2">
-              <Wand2 className="h-3.5 w-3.5 text-paper-accent" />
-              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
-                Optional · Prompt Director Key
-              </h3>
+                <span>Get free key</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
             <p className="text-xs leading-relaxed text-paper-muted">
-              Powers the 1-click Director Enhance button with a free Gemini or Groq API key for richer visual prompts. Without a key, FrameRead uses keyless Pollinations text and offline synthesis automatically.
+              Powers full-chapter Character, Clothes, and World Bible extraction plus 1-click Director Enhance. Gemini (recommended) handles ~5,000 words per chapter on its free tier.
             </p>
             <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
               {(['gemini', 'groq'] as const).map((prov) => (
                 <button
                   key={prov}
                   type="button"
-                  onClick={() => setPromptProvider(prov)}
+                  onClick={() => {
+                    setPromptProvider(prov);
+                    setPromptTestMsg(null);
+                  }}
                   className={`rounded-lg py-1.5 text-xs font-medium transition ${
                     promptProvider === prov
                       ? 'bg-paper-bg text-paper-ink shadow-sm'
                       : 'text-paper-muted hover:text-paper-ink'
                   }`}
                 >
-                  {prov === 'gemini' ? 'Gemini (Free Tier)' : 'Groq (Free Tier)'}
+                  {prov === 'gemini' ? 'Gemini (Recommended)' : 'Groq (Fast)'}
                 </button>
               ))}
             </div>
@@ -216,12 +313,76 @@ export function SettingsDrawer({
               <button
                 type="button"
                 onClick={() => void handleSavePromptDirector()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3.5 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
               >
                 {promptSavedNotice ? <Check className="h-3.5 w-3.5" /> : null}
                 <span>{promptSavedNotice ? 'Saved' : 'Save'}</span>
               </button>
+              <button
+                type="button"
+                disabled={testingPrompt || !promptKey.trim()}
+                onClick={() => void handleTestPromptKey()}
+                className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+              >
+                {testingPrompt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
+              </button>
             </div>
+            {promptTestMsg && (
+              <p className="font-mono text-[10px] text-paper-accent">{promptTestMsg}</p>
+            )}
+          </section>
+
+          {/* Tier 3: Optional BYOK Pollinations Image Key */}
+          <section className="space-y-2.5 border-t border-paper-hairline pt-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
+                <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                  Pollinations Flux Images
+                </h3>
+              </div>
+              <a
+                href="https://enter.pollinations.ai"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
+              >
+                <span>Get free key</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <p className="text-xs leading-relaxed text-paper-muted">
+              Optional. Skips shared keyless throttling and AI Horde waits for faster character portraits and scene renders. Stored only on this device.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="Optional Pollinations key"
+                autoComplete="off"
+                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveKey()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+              >
+                {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
+                <span>{savedNotice ? 'Saved' : 'Save'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={testingPollinations || !apiKey.trim()}
+                onClick={() => void handleTestPollinationsKey()}
+                className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+              >
+                {testingPollinations ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
+              </button>
+            </div>
+            {pollinationsTestMsg && (
+              <p className="font-mono text-[10px] text-paper-accent">{pollinationsTestMsg}</p>
+            )}
           </section>
 
           {/* Linked Folder */}

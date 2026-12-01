@@ -351,7 +351,9 @@ async function extractChapterViaLlm(options: {
 }): Promise<RawExtractionPayload | null> {
   if (!navigator.onLine) return null;
 
-  const snippet = options.chapter.text.slice(0, 8500);
+  // Gemini handles long chapters comfortably (up to ~5,000 words); keep Groq/keyless compact
+  const charLimit = options.promptApiKey.trim() && options.promptProvider === 'gemini' ? 28000 : 8500;
+  const snippet = options.chapter.text.slice(0, charLimit);
   const userPrompt = [
     `Book Title: ${options.book.title}`,
     `Author: ${options.book.author}`,
@@ -370,32 +372,34 @@ async function extractChapterViaLlm(options: {
   const key = options.promptApiKey.trim();
 
   if (key && options.promptProvider === 'gemini') {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: STORY_BIBLE_SYSTEM_PROMPT }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: {
-              temperature: 0.25,
-              responseMimeType: 'application/json',
-              maxOutputTokens: 1600,
-            },
-          }),
-        },
-      );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const parsed = parseJsonLoose(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
-        if (parsed) return parsed;
+    for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: STORY_BIBLE_SYSTEM_PROMPT }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                temperature: 0.25,
+                responseMimeType: 'application/json',
+                maxOutputTokens: 2048,
+              },
+            }),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const parsed = parseJsonLoose(data.candidates?.[0]?.content?.parts?.[0]?.text || '');
+          if (parsed) return parsed;
+        }
+      } catch {
+        // Try next Gemini model or fallback
       }
-    } catch {
-      // Fall through cleanly
     }
   } else if (key && options.promptProvider === 'groq') {
     try {
