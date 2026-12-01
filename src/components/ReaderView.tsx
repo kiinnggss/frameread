@@ -170,6 +170,11 @@ export function ReaderView({
     }
   }, []);
 
+  const handleScrollDown = useCallback(() => {
+    setChromeVisible(false);
+    setShowTypography(false);
+  }, []);
+
   const epub = useEpubEngine({
     containerRef: epubContainerRef,
     blob: book.format === 'epub' ? blob : null,
@@ -180,6 +185,7 @@ export function ReaderView({
     onLocationChange: handleEpubLocation,
     onSelect: handleSelection,
     onCenterTap: handleToggleChrome,
+    onScrollDown: handleScrollDown,
   });
 
   const pdf = usePdfEngine({
@@ -481,7 +487,7 @@ export function ReaderView({
         )}
 
         {book.format === 'epub' ? (
-          <div className="relative flex h-full w-full items-center justify-center px-1 pt-12 pb-12 sm:px-6">
+          <div className="fr-reader-surface relative flex h-full w-full items-center justify-center">
             <div ref={epubContainerRef} className="h-full w-full max-w-4xl" />
           </div>
         ) : (
@@ -583,7 +589,7 @@ export function ReaderView({
                   <span>
                     {book.format === 'pdf' && pdf.totalPages > 0
                       ? `Page ${pdf.pageNumber} of ${pdf.totalPages}`
-                      : chapterLabel || 'Paginated'}
+                      : chapterLabel || 'Scroll'}
                   </span>
                   <span>{percentage}%</span>
                 </div>

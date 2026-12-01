@@ -77,7 +77,9 @@ export interface SavedWordRecord {
 
 export type SceneCategory = 'Character' | 'Location' | 'Scene';
 
-export type VisualStyle = 'cinematic' | 'graphic-novel' | 'architectural';
+export type VisualStyle = 'cinematic' | 'bookplate' | 'graphic-novel' | 'architectural';
+
+export type VisualFraming = 'wide' | 'portrait' | 'detail';
 
 export type VisualSource = 'pollinations' | 'pollinations-byok' | 'aihorde' | 'wikimedia' | 'card';
 

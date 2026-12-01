@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import {
   Camera,
   Check,
+  Expand,
   Image as ImageIcon,
   Loader2,
   Pin,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  VISUAL_FRAMINGS,
   VISUAL_STYLES,
   analyzeSceneExcerpt,
   compressImageForOfflinePin,
@@ -21,7 +23,7 @@ import {
   type GeneratedVisualResult,
   type GenerationProgress,
 } from '../services/visualizerService';
-import type { PinnedSceneRecord, SceneCategory, VisualStyle, WikimediaReference } from '../types';
+import type { PinnedSceneRecord, SceneCategory, VisualFraming, VisualStyle, WikimediaReference } from '../types';
 
 interface VisualizeSceneSheetProps {
   bookId: string;
@@ -45,8 +47,10 @@ export function VisualizeSceneSheet({
 
   const [mode, setMode] = useState<'ai' | 'reference'>('ai');
   const [style, setStyle] = useState<VisualStyle>('cinematic');
+  const [framing, setFraming] = useState<VisualFraming>('wide');
   const [prompt, setPrompt] = useState(analysis.basePrompt);
   const [category, setCategory] = useState<SceneCategory>('Scene');
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   // Tier 2 AI visual state
   const [generating, setGenerating] = useState(false);
@@ -107,6 +111,7 @@ export function VisualizeSceneSheet({
       const generated = await generateSceneVisual({
         prompt,
         style: activeStyle,
+        framing,
         pollinationsApiKey,
         onProgress: (p) => setProgress(p),
         signal: controller.signal,
@@ -370,6 +375,29 @@ export function VisualizeSceneSheet({
                   ))}
                 </div>
 
+                {/* Camera / framing pills */}
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+                    Framing
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {VISUAL_FRAMINGS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFraming(opt.id)}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] transition ${
+                          framing === opt.id
+                            ? 'bg-paper-ink text-paper-bg font-medium'
+                            : 'border border-paper-hairline text-paper-muted hover:text-paper-ink'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Editable prompt box */}
                 <div>
                   <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-paper-muted">
@@ -439,14 +467,25 @@ export function VisualizeSceneSheet({
                   </div>
                 )}
 
-                {/* Rendered image preview */}
+                {/* Rendered image preview (tap to expand fullscreen) */}
                 {result && (
                   <div className="overflow-hidden rounded-2xl border border-paper-hairline bg-paper-surface">
-                    <img
-                      src={result.objectUrl}
-                      alt="Generated literary scene"
-                      className="aspect-[3/2] w-full object-cover"
-                    />
+                    <div className="relative">
+                      <img
+                        src={result.objectUrl}
+                        alt="Generated literary scene"
+                        onClick={() => setLightboxUrl(result.objectUrl)}
+                        className="aspect-[3/2] w-full cursor-zoom-in object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setLightboxUrl(result.objectUrl)}
+                        aria-label="Expand artwork fullscreen"
+                        className="absolute right-2.5 top-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+                      >
+                        <Expand className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     <div className="flex items-center justify-between px-3 py-2 font-mono text-[10px] text-paper-muted">
                       <span>{result.attribution}</span>
                       <span>SEED {result.seed}</span>
@@ -591,6 +630,28 @@ export function VisualizeSceneSheet({
           </section>
         </div>
       </motion.aside>
+
+      {/* Fullscreen artwork lightbox */}
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="Close fullscreen preview"
+            className="absolute right-4 top-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Fullscreen scene preview"
+            className="max-h-[90vh] max-w-full rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

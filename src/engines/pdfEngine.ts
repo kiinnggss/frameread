@@ -246,22 +246,53 @@ export function usePdfEngine({
       });
     };
 
-    const handleMouseUp = () => {
-      window.setTimeout(emitSelection, 35);
-    };
-
+    let isTouching = false;
     let selTimer: number | null = null;
-    const handleSelectionChange = () => {
+
+    const scheduleEmit = (delay: number) => {
       if (selTimer) window.clearTimeout(selTimer);
-      selTimer = window.setTimeout(emitSelection, 240);
+      selTimer = window.setTimeout(() => {
+        if (isTouching) return;
+        emitSelection();
+      }, delay);
     };
 
+    const handleContextMenu = (ev: MouseEvent) => {
+      ev.preventDefault();
+    };
+
+    const handleMouseUp = () => {
+      scheduleEmit(40);
+    };
+
+    const handleTouchStart = () => {
+      isTouching = true;
+    };
+
+    const handleTouchEnd = () => {
+      isTouching = false;
+      scheduleEmit(320);
+    };
+
+    const handleSelectionChange = () => {
+      if (isTouching) return;
+      scheduleEmit(360);
+    };
+
+    textLayerEl.addEventListener('contextmenu', handleContextMenu);
     textLayerEl.addEventListener('mouseup', handleMouseUp);
+    textLayerEl.addEventListener('touchstart', handleTouchStart, { passive: true });
+    textLayerEl.addEventListener('touchend', handleTouchEnd, { passive: true });
+    textLayerEl.addEventListener('touchcancel', handleTouchEnd, { passive: true });
     document.addEventListener('selectionchange', handleSelectionChange);
 
     return () => {
       if (selTimer) window.clearTimeout(selTimer);
+      textLayerEl.removeEventListener('contextmenu', handleContextMenu);
       textLayerEl.removeEventListener('mouseup', handleMouseUp);
+      textLayerEl.removeEventListener('touchstart', handleTouchStart);
+      textLayerEl.removeEventListener('touchend', handleTouchEnd);
+      textLayerEl.removeEventListener('touchcancel', handleTouchEnd);
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
   }, [textLayerRef, pageNumber]);

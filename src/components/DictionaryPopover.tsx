@@ -23,11 +23,18 @@ export function DictionaryPopover({
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number; flipped: boolean; caretX: number }>({
+  const [coords, setCoords] = useState<{
+    left: number;
+    top: number;
+    flipped: boolean;
+    caretX: number;
+    dockBottom: boolean;
+  }>({
     left: 16,
     top: 80,
     flipped: false,
     caretX: 160,
+    dockBottom: false,
   });
 
   useEffect(() => {
@@ -54,10 +61,17 @@ export function DictionaryPopover({
     };
   }, [selection.text, selection.sentence]);
 
-  // Anchor above the selected word; auto-flip below near top edge; clamp horizontally on mobile
+  // Dock cleanly at the bottom on mobile/touch so it never fights Android's native toolbar;
+  // on desktop anchor above the word (auto-flipping below near the top edge).
   useLayoutEffect(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const isMobileTouch = vw < 640 || window.matchMedia('(pointer: coarse)').matches;
+    if (isMobileTouch) {
+      setCoords({ left: 12, top: 0, flipped: false, caretX: 160, dockBottom: true });
+      return;
+    }
+
     const margin = 12;
     const cardWidth = Math.min(352, vw - margin * 2);
     const measuredHeight = cardRef.current?.offsetHeight || 236;
@@ -73,7 +87,7 @@ export function DictionaryPopover({
       : selection.rect.top - measuredHeight - 12;
     const clampedTop = Math.max(margin, Math.min(vh - measuredHeight - margin, rawTop));
 
-    setCoords({ left: clampedLeft, top: clampedTop, flipped: shouldFlipBelow, caretX });
+    setCoords({ left: clampedLeft, top: clampedTop, flipped: shouldFlipBelow, caretX, dockBottom: false });
   }, [selection.rect, entry, loading, error]);
 
   const saved = entry ? justSaved || isWordSaved(entry.word) : false;
@@ -98,27 +112,42 @@ export function DictionaryPopover({
   return (
     <motion.div
       ref={cardRef}
-      initial={{ opacity: 0, y: coords.flipped ? -8 : 8, scale: 0.97 }}
+      initial={{ opacity: 0, y: coords.dockBottom ? 24 : coords.flipped ? -8 : 8, scale: coords.dockBottom ? 1 : 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: coords.flipped ? -6 : 6, scale: 0.97 }}
+      exit={{ opacity: 0, y: coords.dockBottom ? 20 : coords.flipped ? -6 : 6, scale: coords.dockBottom ? 1 : 0.97 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      style={{
-        position: 'fixed',
-        left: `${coords.left}px`,
-        top: `${coords.top}px`,
-        width: `min(352px, calc(100vw - 24px))`,
-        zIndex: 55,
-      }}
-      className="glass-surface rounded-2xl border border-paper-hairline shadow-popover text-paper-ink"
+      style={
+        coords.dockBottom
+          ? {
+              position: 'fixed',
+              left: '12px',
+              right: '12px',
+              bottom: '12px',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+              maxWidth: '420px',
+              zIndex: 55,
+            }
+          : {
+              position: 'fixed',
+              left: `${coords.left}px`,
+              top: `${coords.top}px`,
+              width: `min(352px, calc(100vw - 24px))`,
+              zIndex: 55,
+            }
+      }
+      className="glass-surface rounded-2xl border border-paper-hairline shadow-popover text-paper-ink pb-safe"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Pointer caret */}
-      <div
-        style={{ left: `${coords.caretX - 6}px` }}
-        className={`pointer-events-none absolute h-3 w-3 rotate-45 border-paper-hairline bg-[var(--fr-elevated)] ${
-          coords.flipped ? '-top-1.5 border-l border-t' : '-bottom-1.5 border-b border-r'
-        }`}
-      />
+      {/* Pointer caret (desktop anchored mode only) */}
+      {!coords.dockBottom && (
+        <div
+          style={{ left: `${coords.caretX - 6}px` }}
+          className={`pointer-events-none absolute h-3 w-3 rotate-45 border-paper-hairline bg-[var(--fr-elevated)] ${
+            coords.flipped ? '-top-1.5 border-l border-t' : '-bottom-1.5 border-b border-r'
+          }`}
+        />
+      )}
 
       <div className="p-4">
         {/* Header */}

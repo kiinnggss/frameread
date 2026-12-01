@@ -102,12 +102,20 @@ if command -v google-chrome >/dev/null 2>&1; then
     about:blank >/tmp/frameread-chrome.log 2>&1 &
   CHROME_PID=$!
 
-  for _ in $(seq 1 30); do
+  CHROME_READY=false
+  for _ in $(seq 1 60); do
     if curl -fsS http://127.0.0.1:9229/json/list >/dev/null 2>&1; then
+      CHROME_READY=true
       break
     fi
-    sleep 0.3
+    sleep 0.5
   done
+
+  if [ "$CHROME_READY" != true ]; then
+    echo "Headless Chrome did not open debugging port 9229 in time:"
+    cat /tmp/frameread-chrome.log || true
+    exit 1
+  fi
 
   node --input-type=module -e '
     const targets = await (await fetch("http://127.0.0.1:9229/json/list")).json();

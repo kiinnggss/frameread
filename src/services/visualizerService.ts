@@ -1,5 +1,5 @@
 import nlp from 'compromise';
-import type { SceneAnalysis, VisualSource, VisualStyle, WikimediaReference } from '../types';
+import type { SceneAnalysis, VisualFraming, VisualSource, VisualStyle, WikimediaReference } from '../types';
 
 export interface VisualStyleOption {
   id: VisualStyle;
@@ -8,13 +8,26 @@ export interface VisualStyleOption {
   promptSuffix: string;
 }
 
+export interface VisualFramingOption {
+  id: VisualFraming;
+  label: string;
+  promptCue: string;
+}
+
 export const VISUAL_STYLES: VisualStyleOption[] = [
   {
     id: 'cinematic',
     label: 'Cinematic Film Still',
     shortLabel: 'Film Still',
     promptSuffix:
-      'cinematic 35mm film still, anamorphic lens, atmospheric chiaroscuro lighting, subtle film grain, moody depth of field, Roger Deakins cinematography',
+      'cinematic 35mm film still, anamorphic lens, atmospheric chiaroscuro lighting, subtle Kodak film grain, rich shadow detail, Roger Deakins cinematography',
+  },
+  {
+    id: 'bookplate',
+    label: 'Folio Bookplate',
+    shortLabel: 'Bookplate',
+    promptSuffix:
+      'fine-press literary bookplate illustration, oil wash and fine engraving ink, painterly textures, museum print lighting, Folio Society editorial art',
   },
   {
     id: 'graphic-novel',
@@ -25,16 +38,38 @@ export const VISUAL_STYLES: VisualStyleOption[] = [
   },
   {
     id: 'architectural',
-    label: 'Architectural Concept Sketch',
-    shortLabel: 'Concept Sketch',
+    label: 'Concept Sketch',
+    shortLabel: 'Sketch',
     promptSuffix:
       'architectural concept sketch, fine graphite and sepia ink wash on warm textured cotton paper, crisp perspective lines, tonal light study',
   },
 ];
 
+export const VISUAL_FRAMINGS: VisualFramingOption[] = [
+  {
+    id: 'wide',
+    label: 'Wide Shot',
+    promptCue: 'wide establishing shot, atmospheric depth, environmental storytelling',
+  },
+  {
+    id: 'portrait',
+    label: 'Character',
+    promptCue: 'medium close-up character study, expressive face, shallow depth of field',
+  },
+  {
+    id: 'detail',
+    label: 'Mood Detail',
+    promptCue: 'intimate still-life close-up, tactile textures, dramatic side lighting',
+  },
+];
+
+const NEGATIVE_PROMPT =
+  'text, letters, typography, speech bubble, comic panel border, watermark, signature, logo, blurry, lowres, deformed hands, extra limbs, modern smartphone, plastic CGI';
+
 interface MoodPreset {
   keywords: string[];
   label: string;
+  lightingCue: string;
   palette: string[];
 }
 
@@ -42,26 +77,31 @@ const MOOD_PRESETS: MoodPreset[] = [
   {
     keywords: ['fog', 'mist', 'rain', 'drizzle', 'wet', 'storm', 'grey', 'gray', 'shadow', 'london', 'moor', 'bog', 'night', 'midnight', 'dark', 'black'],
     label: 'Nocturnal Mist & Gaslight',
+    lightingCue: 'diffused fog, wet reflections, moody cool-to-warm contrast',
     palette: ['#181B22', '#2E3540', '#5E6873', '#B89B6A', '#E4DEC9'],
   },
   {
     keywords: ['fire', 'amber', 'flame', 'hearth', 'candle', 'lamp', 'lantern', 'gold', 'glow', 'warm', 'mahogany', 'brass', 'coals', 'crimson'],
     label: 'Amber Hearth & Brass',
+    lightingCue: 'warm tungsten firelight, deep walnut shadows, golden highlights',
     palette: ['#241712', '#522E1E', '#9C5C2E', '#D89B54', '#F3E5C8'],
   },
   {
     keywords: ['sea', 'ocean', 'water', 'river', 'shore', 'wave', 'harbor', 'harbour', 'ship', 'blue', 'ice', 'snow', 'winter', 'frost'],
     label: 'Maritime Slate & Foam',
+    lightingCue: 'overcast maritime daylight, crisp silver mist, slate blues',
     palette: ['#13202A', '#264152', '#4E7284', '#9BB3BE', '#E7EEF0'],
   },
   {
     keywords: ['forest', 'heather', 'yew', 'garden', 'green', 'tree', 'trees', 'leaf', 'leaves', 'hill', 'meadow', 'valley', 'stone', 'granite'],
     label: 'Botanical Moss & Stone',
+    lightingCue: 'dappled overcast light, weathered stone textures, muted moss greens',
     palette: ['#1A241D', '#324537', '#5C705D', '#A7A690', '#EAE6D7'],
   },
   {
     keywords: ['sun', 'morning', 'dawn', 'noon', 'golden', 'desert', 'sand', 'dust', 'parchment', 'paper', 'marble', 'library'],
     label: 'Sunlit Parchment & Ochre',
+    lightingCue: 'soft morning window light, warm dust motes, ochre and parchment tones',
     palette: ['#3A2D21', '#7A5E42', '#B79367', '#DEC8A4', '#F7F1E3'],
   },
 ];
@@ -72,8 +112,9 @@ const SETTING_CUES = [
   'amber', 'crimson', 'tawny', 'sombre', 'dark', 'midnight', 'morning', 'evening', 'twilight',
   'dawn', 'dusk', 'window', 'hearth', 'street', 'alley', 'moor', 'moorland', 'hall', 'tower',
   'towers', 'granite', 'cobblestones', 'parchment', 'desk', 'armchair', 'library', 'forest',
-  'harbor', 'room', 'stair', 'archway', 'gravel', 'bog', 'heather', 'smoke', 'smoke', 'mahogany',
+  'harbor', 'room', 'stair', 'archway', 'gravel', 'bog', 'heather', 'smoke', 'mahogany',
   'brass', 'silver', 'glass', 'iron', 'marble', 'courtyard', 'train', 'station', 'carriage', 'cab',
+  'streetlamps', 'spectacles', 'cloak', 'overcoat', 'hound', 'horses',
 ];
 
 function uniqueClean(items: string[], max = 6): string[] {
@@ -95,28 +136,45 @@ function uniqueClean(items: string[], max = 6): string[] {
 }
 
 /**
+ * Strip dialogue attribution and non-visual prose filler so image generators
+ * receive concrete visual subjects, scenery, and lighting instead of text to render.
+ */
+function distillVisualDescription(excerpt: string): string {
+  return excerpt
+    .replace(/[""“”]/g, '')
+    .replace(/\b(he|she|they|i)\s+(said|asked|replied|whispered|murmured|observed|wrote|thought|confessed|added)\b[^.,;!?]*/gi, '')
+    .replace(/\b(said|asked|replied)\s+[A-Z][a-z]+\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Tier 1: Instant & 100% offline local scene parser.
- * Extracts subjects/characters, action verbs, setting/lighting cues,
- * an atmospheric mood palette, and a ready-to-render prompt.
  */
 export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
   const cleanExcerpt = excerpt.replace(/\s+/g, ' ').trim();
+  const visualProse = distillVisualDescription(cleanExcerpt) || cleanExcerpt;
   const lower = cleanExcerpt.toLowerCase();
-  const doc = nlp(cleanExcerpt);
+  const doc = nlp(visualProse);
 
-  // Subjects & characters
   const people = doc.people().out('array') as string[];
   const places = doc.places().out('array') as string[];
+
+  // Capture rich adjective+noun visual phrases (e.g., "tawny London fog", "mahogany desk", "blazing eyes")
+  const visualPhrases = (doc.match('#Adjective+ #Noun+').out('array') as string[])
+    .map((p) => p.replace(/^(a|an|the|his|her|their|my|our|this|that)\s+/i, '').trim())
+    .filter((p) => p.length >= 5 && p.split(' ').length <= 4);
+
   const nouns = (doc.nouns().out('array') as string[])
     .map((n) => n.replace(/^(a|an|the|his|her|their|my|our|this|that|some)\s+/i, '').trim())
     .filter((n) => n.length >= 3 && n.split(' ').length <= 3);
 
-  const subjects = uniqueClean([...people, ...nouns], 5);
+  const subjects = uniqueClean([...people, ...visualPhrases, ...nouns], 5);
 
-  // Action verbs (filter out dull auxiliaries)
   const weakVerbs = new Set([
     'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did',
-    'said', 'asked', 'told', 'may', 'might', 'must', 'shall', 'should', 'would', 'could', 'will',
+    'said', 'asked', 'told', 'whispered', 'murmured', 'observed', 'wrote', 'may', 'might', 'must',
+    'shall', 'should', 'would', 'could', 'will', 'think', 'know',
   ]);
   const rawVerbs = (doc.verbs().out('array') as string[])
     .map((v) => v.trim())
@@ -126,7 +184,6 @@ export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
     });
   const actions = uniqueClean(rawVerbs, 5);
 
-  // Setting & lighting cues
   const matchedCues: string[] = [...places];
   for (const cue of SETTING_CUES) {
     const regex = new RegExp(`\\b${cue.replace('-', '[-\\s]?')}\\b`, 'i');
@@ -137,7 +194,6 @@ export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
   const adjectives = (doc.adjectives().out('array') as string[]).filter((a) => a.length >= 4);
   const settingsAndLighting = uniqueClean([...matchedCues, ...adjectives], 6);
 
-  // Pick atmospheric color palette based on keyword overlap
   let bestPreset = MOOD_PRESETS[0];
   let bestScore = -1;
   for (const preset of MOOD_PRESETS) {
@@ -151,22 +207,20 @@ export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
     }
   }
 
-  // Build concise, vivid editorial visual prompt
-  const subjectClause = subjects.length > 0 ? subjects.slice(0, 3).join(', ') : 'atmospheric literary scene';
-  const actionClause = actions.length > 0 ? actions.slice(0, 2).join(', ') : '';
-  const settingClause = settingsAndLighting.length > 0 ? settingsAndLighting.slice(0, 4).join(', ') : 'dramatic natural lighting';
-  const excerptSnippet = cleanExcerpt.length > 180 ? `${cleanExcerpt.slice(0, 177)}...` : cleanExcerpt;
+  // Construct a crisp, visual-only prompt (no quoted dialogue or abstract narration)
+  const leadVisuals = uniqueClean([...visualPhrases, ...people, ...nouns], 5).join(', ');
+  const actionVisuals = actions.slice(0, 2).join(', ');
+  const envVisuals = uniqueClean([...places, ...matchedCues], 5).join(', ');
 
   const basePrompt = [
-    `Literary scene depicting ${subjectClause}`,
-    actionClause ? `in motion (${actionClause})` : '',
-    `atmosphere of ${settingClause}`,
-    `inspired by: "${excerptSnippet}"`,
+    leadVisuals || visualProse.slice(0, 120),
+    actionVisuals ? `action: ${actionVisuals}` : '',
+    envVisuals ? `setting: ${envVisuals}` : '',
+    bestPreset.lightingCue,
   ]
     .filter(Boolean)
     .join(', ');
 
-  // Build focused Wikimedia Commons query for Real Reference toggle
   const referenceTerms = uniqueClean([...places, ...matchedCues, ...nouns], 4);
   const referenceQuery =
     referenceTerms.length > 0 ? referenceTerms.slice(0, 3).join(' ') : cleanExcerpt.split(/\s+/).slice(0, 4).join(' ');
@@ -183,9 +237,10 @@ export function analyzeSceneExcerpt(excerpt: string): SceneAnalysis {
   };
 }
 
-export function buildStyledPrompt(basePrompt: string, style: VisualStyle): string {
+export function buildStyledPrompt(basePrompt: string, style: VisualStyle, framing: VisualFraming = 'wide'): string {
   const styleObj = VISUAL_STYLES.find((s) => s.id === style) ?? VISUAL_STYLES[0];
-  return `${basePrompt.trim()}, ${styleObj.promptSuffix}, no text, no watermark`;
+  const framingObj = VISUAL_FRAMINGS.find((f) => f.id === framing) ?? VISUAL_FRAMINGS[0];
+  return `${framingObj.promptCue}, ${basePrompt.trim()}, ${styleObj.promptSuffix}, highly detailed, cohesive composition, no text, no watermark`;
 }
 
 export interface GenerationProgress {
@@ -214,13 +269,13 @@ async function tryPollinations(
   const encoded = encodeURIComponent(fullPrompt);
   const trimmedKey = apiKey.trim();
 
-  // Tier 3 (Optional BYOK): gen.pollinations.ai when user supplied a personal key
+  // Tier 3 (Optional BYOK): gen.pollinations.ai
   if (trimmedKey) {
-    const byokUrl = `https://gen.pollinations.ai/image/${encoded}?width=768&height=512&seed=${seed}&nologo=true`;
+    const byokUrl = `https://gen.pollinations.ai/image/${encoded}?width=832&height=544&seed=${seed}&model=flux&enhance=true&nologo=true`;
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    const timeout = window.setTimeout(() => controller.abort(), 28000);
+    const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch(byokUrl, {
         headers: { Authorization: `Bearer ${trimmedKey}` },
@@ -240,12 +295,12 @@ async function tryPollinations(
     }
   }
 
-  // Tier 2 Primary: keyless image.pollinations.ai
-  const url = `https://image.pollinations.ai/prompt/${encoded}?width=768&height=512&seed=${seed}&nologo=true`;
+  // Tier 2 Primary: keyless image.pollinations.ai with Flux + enhance
+  const url = `https://image.pollinations.ai/prompt/${encoded}?width=768&height=512&seed=${seed}&model=flux&enhance=true&nologo=true`;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
-  const timeout = window.setTimeout(() => controller.abort(), 25000);
+  const timeout = window.setTimeout(() => controller.abort(), 28000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (res.status === 402 || res.status === 429 || !res.ok) {
@@ -315,7 +370,7 @@ async function generateViaAiHorde(
 ): Promise<Blob> {
   onProgress({
     phase: 'aihorde-submit',
-    message: 'Pollinations busy — switching to free AI Horde crowd cluster...',
+    message: 'Pollinations busy, switching to free AI Horde cluster...',
     progressPct: 12,
   });
 
@@ -324,18 +379,20 @@ async function generateViaAiHorde(
     headers: {
       'Content-Type': 'application/json',
       apikey: '0000000000',
-      'Client-Agent': 'FrameRead:1.0:pwa',
+      'Client-Agent': 'FrameRead:1.1:pwa',
     },
     body: JSON.stringify({
-      prompt: fullPrompt,
+      prompt: `${fullPrompt} ### ${NEGATIVE_PROMPT}`,
       nsfw: false,
       censor_nsfw: true,
       r2: true,
       params: {
         width: 512,
         height: 512,
-        steps: 20,
-        cfg_scale: 7,
+        steps: 24,
+        cfg_scale: 7.5,
+        sampler_name: 'k_dpmpp_2m',
+        karras: true,
         n: 1,
         seed: String(seed),
       },
@@ -359,7 +416,7 @@ async function generateViaAiHorde(
     await sleep(attempt === 0 ? 1800 : 3000, signal);
 
     const checkRes = await fetch(`https://aihorde.net/api/v2/generate/check/${encodeURIComponent(jobId)}`, {
-      headers: { 'Client-Agent': 'FrameRead:1.0:pwa' },
+      headers: { 'Client-Agent': 'FrameRead:1.1:pwa' },
       signal,
     });
     if (!checkRes.ok) continue;
@@ -397,7 +454,7 @@ async function generateViaAiHorde(
   });
 
   const statusRes = await fetch(`https://aihorde.net/api/v2/generate/status/${encodeURIComponent(jobId)}`, {
-    headers: { 'Client-Agent': 'FrameRead:1.0:pwa' },
+    headers: { 'Client-Agent': 'FrameRead:1.1:pwa' },
     signal,
   });
 
@@ -417,7 +474,6 @@ async function generateViaAiHorde(
     return await imgRes.blob();
   }
 
-  // Fallback for base64 WebP payload when r2 is disabled
   const binary = atob(imgData);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -426,13 +482,10 @@ async function generateViaAiHorde(
   return new Blob([bytes], { type: 'image/webp' });
 }
 
-/**
- * Tier 2 + Tier 3 resilient visual generator:
- * Pollinations (optional BYOK or keyless) -> automatic AI Horde fallback.
- */
 export async function generateSceneVisual(options: {
   prompt: string;
   style: VisualStyle;
+  framing?: VisualFraming;
   seed?: number;
   pollinationsApiKey?: string;
   onProgress: (progress: GenerationProgress) => void;
@@ -443,12 +496,12 @@ export async function generateSceneVisual(options: {
   }
 
   const seed = options.seed ?? Math.floor(Math.random() * 999999);
-  const fullPrompt = buildStyledPrompt(options.prompt, options.style);
+  const fullPrompt = buildStyledPrompt(options.prompt, options.style, options.framing ?? 'wide');
   const apiKey = options.pollinationsApiKey ?? '';
 
   options.onProgress({
     phase: 'pollinations',
-    message: apiKey ? 'Rendering via your Pollinations key...' : 'Rendering via keyless Pollinations...',
+    message: apiKey ? 'Rendering Flux frame via your key...' : 'Rendering Flux frame via Pollinations...',
     progressPct: 24,
   });
 
@@ -461,11 +514,10 @@ export async function generateSceneVisual(options: {
       source: primary.source,
       seed,
       usedFallback: false,
-      attribution: primary.source === 'pollinations-byok' ? 'Pollinations (BYOK)' : 'Pollinations (Keyless)',
+      attribution: primary.source === 'pollinations-byok' ? 'Pollinations Flux (BYOK)' : 'Pollinations Flux (Keyless)',
     };
   }
 
-  // Automatic fallback to AI Horde (zero paywall)
   const hordeBlob = await generateViaAiHorde(fullPrompt, seed, options.onProgress, options.signal);
   options.onProgress({ phase: 'done', message: 'Ready', progressPct: 100 });
   return {
@@ -505,9 +557,6 @@ function stripHtml(html: string | undefined): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Keyless Wikimedia Commons "Real Reference" photo search.
- */
 export async function searchWikimediaReferences(query: string, signal?: AbortSignal): Promise<WikimediaReference[]> {
   if (!navigator.onLine) {
     throw new Error('Wikimedia Commons search requires an internet connection.');
@@ -558,10 +607,6 @@ export async function searchWikimediaReferences(query: string, signal?: AbortSig
   return results.slice(0, 6);
 }
 
-/**
- * Compress an image Blob or remote URL into a compact offline WebP/JPEG Blob
- * before persisting in IndexedDB Story Board.
- */
 export async function compressImageForOfflinePin(input: Blob | string, maxWidth = 800, quality = 0.82): Promise<Blob | null> {
   try {
     let sourceBlob: Blob;

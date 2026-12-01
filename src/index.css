@@ -101,6 +101,11 @@ body,
   z-index: 2;
   user-select: text;
   -webkit-user-select: text;
+  -webkit-touch-callout: none;
+}
+
+.fr-reader-surface {
+  -webkit-touch-callout: none;
 }
 
 .fr-pdf-text-layer :is(span, br) {

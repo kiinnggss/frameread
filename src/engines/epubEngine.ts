@@ -27,6 +27,7 @@ interface UseEpubEngineOptions {
   onLocationChange: (loc: EpubLocationState) => void;
   onSelect: (selection: SelectionContext | null) => void;
   onCenterTap: () => void;
+  onScrollDown?: () => void;
 }
 
 interface ThemePalette {
@@ -90,7 +91,7 @@ function extractSurroundingSentence(range: Range): string {
 
 /**
  * Translate a DOMRect measured inside an EPUB iframe document into
- * normalized top-level viewport coordinates so popovers align accurately on mobile.
+ * normalized top-level viewport coordinates so desktop popovers align accurately.
  */
 function translateIframeRectToViewport(iframe: HTMLIFrameElement, rangeRect: DOMRect): SelectionRect {
   const iframeRect = iframe.getBoundingClientRect();
@@ -113,7 +114,6 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
       ? '"Newsreader", Georgia, Cambria, "Times New Roman", serif'
       : '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
 
-  // Ensure Google Fonts stylesheet is linked in the iframe document head
   if (doc.head && !doc.getElementById('frameread-fonts')) {
     const link = doc.createElement('link');
     link.id = 'frameread-fonts';
@@ -140,14 +140,15 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
       line-height: ${typography.lineHeight} !important;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
+      -webkit-touch-callout: none !important;
       transition: background-color 180ms ease, color 180ms ease;
     }
     body {
       max-width: ${typography.columnWidth}ch !important;
       margin-left: auto !important;
       margin-right: auto !important;
-      padding-top: 24px !important;
-      padding-bottom: 36px !important;
+      padding-top: 28px !important;
+      padding-bottom: 64px !important;
       padding-left: 20px !important;
       padding-right: 20px !important;
       box-sizing: border-box !important;
@@ -187,6 +188,7 @@ export function useEpubEngine({
   onLocationChange,
   onSelect,
   onCenterTap,
+  onScrollDown,
 }: UseEpubEngineOptions) {
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,11 +200,11 @@ export function useEpubEngine({
   const appliedHighlightsRef = useRef<Set<string>>(new Set());
   const themeRef = useRef(theme);
   const typographyRef = useRef(typography);
-  const callbacksRef = useRef({ onLocationChange, onSelect, onCenterTap });
+  const callbacksRef = useRef({ onLocationChange, onSelect, onCenterTap, onScrollDown });
 
   themeRef.current = theme;
   typographyRef.current = typography;
-  callbacksRef.current = { onLocationChange, onSelect, onCenterTap };
+  callbacksRef.current = { onLocationChange, onSelect, onCenterTap, onScrollDown };
 
   const applyThemeToAllContents = useCallback(() => {
     const rendition = renditionRef.current;
@@ -226,19 +228,17 @@ export function useEpubEngine({
 
     const desired = new Set(records.filter((h) => h.cfiRange).map((h) => h.cfiRange as string));
 
-    // Remove deleted highlights
     for (const existingCfi of Array.from(appliedHighlightsRef.current)) {
       if (!desired.has(existingCfi)) {
         try {
           rendition.annotations.remove(existingCfi, 'highlight');
         } catch {
-          // Ignore if already detached
+          // Ignore detached annotations
         }
         appliedHighlightsRef.current.delete(existingCfi);
       }
     }
 
-    // Add missing highlights
     for (const record of records) {
       if (!record.cfiRange || appliedHighlightsRef.current.has(record.cfiRange)) continue;
       const fill =
@@ -260,12 +260,10 @@ export function useEpubEngine({
     }
   }, []);
 
-  // Re-apply theme & typography seamlessly on change
   useEffect(() => {
     applyThemeToAllContents();
   }, [theme, typography, applyThemeToAllContents]);
 
-  // Re-sync highlights when list changes
   useEffect(() => {
     if (isReady) {
       syncHighlights(highlights);
@@ -282,6 +280,8 @@ export function useEpubEngine({
     setLocationsReady(false);
     appliedHighlightsRef.current.clear();
 
+    let scrollListenerCleanup: (() => void) | null = null;
+
     const init = async () => {
       try {
         const arrayBuffer = await blob.arrayBuffer();
@@ -291,25 +291,42 @@ export function useEpubEngine({
         const book = ePub(arrayBuffer);
         bookRef.current = book;
 
+        // Continuous vertical scroll flow instead of paginated tap-to-turn
         const rendition = book.renderTo(container, {
           width: '100%',
           height: '100%',
-          flow: 'paginated',
-          manager: 'default',
-          spread: 'none',
+          flow: 'scrolled',
+          manager: 'continuous',
           allowScriptedContent: false,
         });
         renditionRef.current = rendition;
 
-        // Wire content hooks for CSS injection, touch swipe, tap zones, and accurate iframe selection coordinates
+        // Auto-hide chrome when the user scrolls down inside epubjs's continuous scroll container
+        const attachScrollWatcher = () => {
+          const scrollHost = container.querySelector('.epub-container') as HTMLElement | null;
+          if (!scrollHost) return;
+          let lastTop = scrollHost.scrollTop;
+          const onScroll = () => {
+            const currentTop = scrollHost.scrollTop;
+            if (currentTop - lastTop > 22) {
+              callbacksRef.current.onScrollDown?.();
+            }
+            lastTop = currentTop;
+          };
+          scrollHost.addEventListener('scroll', onScroll, { passive: true });
+          scrollListenerCleanup = () => scrollHost.removeEventListener('scroll', onScroll);
+        };
+
         rendition.hooks.content.register((contents: Contents) => {
           const doc = contents.document;
           const win = contents.window;
           injectEditorialStyles(doc, themeRef.current, typographyRef.current);
 
+          let isTouching = false;
           let touchStartX = 0;
           let touchStartY = 0;
-          let touchStartTime = 0;
+          let touchMoved = false;
+          let selTimer: number | null = null;
 
           const getHostIframe = (): HTMLIFrameElement | null => {
             const iframes = container.querySelectorAll('iframe');
@@ -357,66 +374,80 @@ export function useEpubEngine({
             return true;
           };
 
-          // Handle desktop selection release
-          doc.addEventListener('mouseup', () => {
-            window.setTimeout(() => {
-              const sel = win.getSelection();
-              if (!sel || sel.isCollapsed) return;
-              emitSelectionIfPresent();
-            }, 35);
-          });
-
-          // Handle mobile/touch selection changes (debounced so Android drag handles settle)
-          let selTimer: number | null = null;
-          doc.addEventListener('selectionchange', () => {
+          const scheduleSelectionEmit = (delayMs: number) => {
             if (selTimer) window.clearTimeout(selTimer);
             selTimer = window.setTimeout(() => {
+              if (isTouching) return;
               const sel = win.getSelection();
-              if (!sel || sel.isCollapsed) {
+              if (!sel || sel.isCollapsed || !sel.toString().trim()) {
                 return;
               }
               emitSelectionIfPresent();
-            }, 220);
+            }, delayMs);
+          };
+
+          // Suppress Android/iOS native context menu popup over highlighted text
+          doc.addEventListener('contextmenu', (ev: MouseEvent) => {
+            ev.preventDefault();
           });
 
-          // Touch swipe + tap zone navigation
+          // Desktop mouse selection
+          doc.addEventListener('mouseup', () => {
+            scheduleSelectionEmit(40);
+          });
+
+          // Track active finger touch so selection UI never jumps while dragging handles
           doc.addEventListener(
             'touchstart',
             (ev: TouchEvent) => {
-              if (ev.touches.length !== 1) return;
-              touchStartX = ev.touches[0].clientX;
-              touchStartY = ev.touches[0].clientY;
-              touchStartTime = Date.now();
+              isTouching = true;
+              touchMoved = false;
+              if (ev.touches.length === 1) {
+                touchStartX = ev.touches[0].clientX;
+                touchStartY = ev.touches[0].clientY;
+              }
+            },
+            { passive: true },
+          );
+
+          doc.addEventListener(
+            'touchmove',
+            (ev: TouchEvent) => {
+              if (ev.touches.length === 1) {
+                const dx = Math.abs(ev.touches[0].clientX - touchStartX);
+                const dy = Math.abs(ev.touches[0].clientY - touchStartY);
+                if (dx > 8 || dy > 8) touchMoved = true;
+              }
             },
             { passive: true },
           );
 
           doc.addEventListener(
             'touchend',
-            (ev: TouchEvent) => {
-              if (ev.changedTouches.length !== 1) return;
-              const sel = win.getSelection();
-              if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
-                return;
-              }
-              const dx = ev.changedTouches[0].clientX - touchStartX;
-              const dy = ev.changedTouches[0].clientY - touchStartY;
-              const dt = Date.now() - touchStartTime;
-
-              if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 650) {
-                callbacksRef.current.onSelect(null);
-                if (dx < 0) {
-                  void rendition.next();
-                } else {
-                  void rendition.prev();
-                }
-              }
+            () => {
+              isTouching = false;
+              scheduleSelectionEmit(320);
             },
             { passive: true },
           );
 
-          // Click tap zones (left 22% prev, right 22% next, center toggles chrome)
+          doc.addEventListener(
+            'touchcancel',
+            () => {
+              isTouching = false;
+            },
+            { passive: true },
+          );
+
+          // Wait for handle adjustments to settle before emitting on mobile
+          doc.addEventListener('selectionchange', () => {
+            if (isTouching) return;
+            scheduleSelectionEmit(360);
+          });
+
+          // Simple tap toggles reading chrome (no tap-to-turn zones in scroll mode)
           doc.addEventListener('click', (ev: MouseEvent) => {
+            if (touchMoved) return;
             const target = ev.target as HTMLElement | null;
             if (target?.closest('a')) return;
 
@@ -425,44 +456,42 @@ export function useEpubEngine({
               return;
             }
 
-            const iframe = getHostIframe();
-            const width = iframe ? iframe.getBoundingClientRect().width : window.innerWidth;
-            const x = ev.clientX;
-            const ratio = width > 0 ? x / width : 0.5;
-
             callbacksRef.current.onSelect(null);
-            if (ratio < 0.22) {
-              void rendition.prev();
-            } else if (ratio > 0.78) {
-              void rendition.next();
-            } else {
-              callbacksRef.current.onCenterTap();
-            }
+            callbacksRef.current.onCenterTap();
           });
         });
 
-        // Track location updates
-        rendition.on('relocated', (location: { start: { cfi: string; href: string; percentage?: number; displayed?: { page: number; total: number } } }) => {
-          if (cancelled) return;
-          const cfi = location.start.cfi;
-          const pctFromLocations =
-            book.locations.length() > 0 ? book.locations.percentageFromCfi(cfi) : (location.start.percentage ?? 0);
-          const percentage = Math.max(0, Math.min(100, Math.round((pctFromLocations || 0) * 100)));
+        rendition.on(
+          'relocated',
+          (location: {
+            start: {
+              cfi: string;
+              href: string;
+              percentage?: number;
+              displayed?: { page: number; total: number };
+            };
+          }) => {
+            if (cancelled) return;
+            const cfi = location.start.cfi;
+            const pctFromLocations =
+              book.locations.length() > 0 ? book.locations.percentageFromCfi(cfi) : (location.start.percentage ?? 0);
+            const percentage = Math.max(0, Math.min(100, Math.round((pctFromLocations || 0) * 100)));
 
-          let chapterLabel = '';
-          const href = location.start.href || '';
-          const flatToc = book.navigation?.toc ?? [];
-          const found = flatToc.find((t) => href && (t.href.includes(href) || href.includes(t.href.split('#')[0])));
-          if (found) chapterLabel = found.label.trim();
+            let chapterLabel = '';
+            const href = location.start.href || '';
+            const flatToc = book.navigation?.toc ?? [];
+            const found = flatToc.find((t) => href && (t.href.includes(href) || href.includes(t.href.split('#')[0])));
+            if (found) chapterLabel = found.label.trim();
 
-          callbacksRef.current.onLocationChange({
-            cfi,
-            percentage,
-            chapterLabel,
-            displayedPage: location.start.displayed?.page ?? 1,
-            displayedTotal: location.start.displayed?.total ?? 1,
-          });
-        });
+            callbacksRef.current.onLocationChange({
+              cfi,
+              percentage,
+              chapterLabel,
+              displayedPage: location.start.displayed?.page ?? 1,
+              displayedTotal: location.start.displayed?.total ?? 1,
+            });
+          },
+        );
 
         await book.ready;
         if (cancelled) return;
@@ -475,11 +504,11 @@ export function useEpubEngine({
         await rendition.display(initialCfi || undefined);
         if (cancelled) return;
 
+        attachScrollWatcher();
         setIsReady(true);
         applyThemeToAllContents();
         syncHighlights(highlights);
 
-        // Generate locations asynchronously for smooth percentage scrubbing
         book.locations
           .generate(1200)
           .then(() => {
@@ -497,7 +526,6 @@ export function useEpubEngine({
 
     void init();
 
-    // Handle responsive resize cleanly
     const resizeObserver = new ResizeObserver(() => {
       const rendition = renditionRef.current;
       if (!rendition || !container) return;
@@ -514,6 +542,7 @@ export function useEpubEngine({
 
     return () => {
       cancelled = true;
+      scrollListenerCleanup?.();
       resizeObserver.disconnect();
       try {
         renditionRef.current?.destroy();
