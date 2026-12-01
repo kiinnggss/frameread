@@ -113,7 +113,6 @@ export function ReaderView({
   const [storyEntities, setStoryEntities] = useState<StoryEntityRecord[]>([]);
   const [activeEntity, setActiveEntity] = useState<StoryEntityRecord | null>(null);
   const [currentChapter, setCurrentChapter] = useState(0);
-  const bgRenderBusyRef = useRef(false);
 
   // In-book search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -250,43 +249,6 @@ export function ReaderView({
     },
     [storyBible, currentChapter, pollinationsApiKey],
   );
-
-  // Quiet background portrait generator for up to 2 entities in the active chapter
-  useEffect(() => {
-    if (!storyBible || !navigator.onLine || bgRenderBusyRef.current) return;
-    const candidates = storyEntities
-      .filter((e) => e.firstSeenChapter <= currentChapter && !e.imageBlob && e.imageStatus === 'idle')
-      .slice(0, 2);
-    if (candidates.length === 0) return;
-
-    bgRenderBusyRef.current = true;
-    const controller = new AbortController();
-    (async () => {
-      try {
-        for (const ent of candidates) {
-          if (controller.signal.aborted) break;
-          await renderStoryEntityVisual({
-            entity: ent,
-            world: storyBible.world,
-            currentChapter,
-            pollinationsApiKey,
-            signal: controller.signal,
-            onStatusChange: (next) => {
-              setStoryEntities((prev) => prev.map((e) => (e.id === next.id ? next : e)));
-              setActiveEntity((curr) => (curr?.id === next.id ? next : curr));
-            },
-          });
-        }
-      } finally {
-        bgRenderBusyRef.current = false;
-      }
-    })();
-
-    return () => {
-      controller.abort();
-      bgRenderBusyRef.current = false;
-    };
-  }, [storyBible, storyEntities, currentChapter, pollinationsApiKey]);
 
   const handleToggleChrome = useCallback(() => {
     setShowTypography(false);

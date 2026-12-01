@@ -521,34 +521,33 @@ async function tryPollinations(
   const encoded = encodeURIComponent(fullPrompt);
   const trimmedKey = apiKey.trim();
 
-  // Tier 3 (Optional BYOK): gen.pollinations.ai
+  // Tier 3 (Optional BYOK): gen.pollinations.ai via ?key= query param (avoids CORS preflight)
   if (trimmedKey) {
-    const byokUrl = `https://gen.pollinations.ai/image/${encoded}?width=832&height=544&seed=${seed}&model=flux&enhance=true&nologo=true`;
-    const controller = new AbortController();
-    const onAbort = () => controller.abort();
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const timeout = window.setTimeout(() => controller.abort(), 30000);
-    try {
-      const res = await fetch(byokUrl, {
-        headers: { Authorization: `Bearer ${trimmedKey}` },
-        signal: controller.signal,
-      });
-      if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) {
-        const blob = await res.blob();
-        if (blob.size > 1024) {
-          return { blob, source: 'pollinations-byok' };
+    for (const modelParam of ['&model=flux', '']) {
+      const byokUrl = `https://gen.pollinations.ai/image/${encoded}?width=768&height=512&seed=${seed}${modelParam}&nologo=true&key=${encodeURIComponent(trimmedKey)}`;
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const timeout = window.setTimeout(() => controller.abort(), 16000);
+      try {
+        const res = await fetch(byokUrl, { signal: controller.signal });
+        if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) {
+          const blob = await res.blob();
+          if (blob.size > 1024) {
+            return { blob, source: 'pollinations-byok' };
+          }
         }
+      } catch {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      } finally {
+        window.clearTimeout(timeout);
+        signal?.removeEventListener('abort', onAbort);
       }
-    } catch {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    } finally {
-      window.clearTimeout(timeout);
-      signal?.removeEventListener('abort', onAbort);
     }
   }
 
-  // Tier 2 Primary: keyless image.pollinations.ai with Flux + enhance (12s fast-fail to AI Horde)
-  const url = `https://image.pollinations.ai/prompt/${encoded}?width=768&height=512&seed=${seed}&model=flux&enhance=true&nologo=true`;
+  // Tier 2 Primary: keyless image.pollinations.ai (no enhance=true overhead, fast 640x420)
+  const url = `https://image.pollinations.ai/prompt/${encoded}?width=640&height=420&seed=${seed}&model=flux&nologo=true`;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -641,9 +640,9 @@ async function generateViaAiHorde(
       params: {
         width: 512,
         height: 512,
-        steps: 24,
-        cfg_scale: 7.5,
-        sampler_name: 'k_dpmpp_2m',
+        steps: 14,
+        cfg_scale: 7,
+        sampler_name: 'k_euler_a',
         karras: true,
         n: 1,
         seed: String(seed),
@@ -665,7 +664,7 @@ async function generateViaAiHorde(
   const maxPolls = 45;
 
   for (let attempt = 0; attempt < maxPolls; attempt++) {
-    await sleep(attempt === 0 ? 1800 : 3000, signal);
+    await sleep(attempt === 0 ? 1400 : 2000, signal);
 
     const checkRes = await fetch(`https://aihorde.net/api/v2/generate/check/${encodeURIComponent(jobId)}`, {
       headers: { 'Client-Agent': 'FrameRead:1.1:pwa' },

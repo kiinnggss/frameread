@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -153,7 +153,6 @@ export function BookDossierView({
   const [indexing, setIndexing] = useState(false);
   const [entityFilter, setEntityFilter] = useState<'all' | 'character' | 'location'>('all');
   const [selectedEntity, setSelectedEntity] = useState<StoryEntityRecord | null>(null);
-  const queueRunningRef = useRef(false);
 
   // Estimate current chapter index from progress for spoiler-safe viewing
   const estimatedChapter = useMemo(() => {
@@ -221,42 +220,6 @@ export function BookDossierView({
     },
     [bible, estimatedChapter, pollinationsApiKey],
   );
-
-  // Quiet background portrait generator when viewing Cast & World tab (renders up to 2 idle entities sequentially)
-  useEffect(() => {
-    if (tab !== 'world' || !bible || !navigator.onLine || queueRunningRef.current) return;
-    const idleEntities = entities.filter((e) => !e.imageBlob && e.imageStatus === 'idle').slice(0, 2);
-    if (idleEntities.length === 0) return;
-
-    queueRunningRef.current = true;
-    const controller = new AbortController();
-
-    (async () => {
-      try {
-        for (const ent of idleEntities) {
-          if (controller.signal.aborted) break;
-          await renderStoryEntityVisual({
-            entity: ent,
-            world: bible.world,
-            currentChapter: estimatedChapter,
-            pollinationsApiKey,
-            signal: controller.signal,
-            onStatusChange: (next) => {
-              setEntities((prev) => prev.map((e) => (e.id === next.id ? next : e)));
-              setSelectedEntity((curr) => (curr?.id === next.id ? next : curr));
-            },
-          });
-        }
-      } finally {
-        queueRunningRef.current = false;
-      }
-    })();
-
-    return () => {
-      controller.abort();
-      queueRunningRef.current = false;
-    };
-  }, [tab, bible, entities, estimatedChapter, pollinationsApiKey]);
 
   const filteredEntities = useMemo(() => {
     if (entityFilter === 'all') return entities;

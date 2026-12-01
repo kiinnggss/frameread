@@ -53,93 +53,86 @@ export function SettingsDrawer({
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleTestPromptKey = async () => {
-    const trimmed = promptKey.trim();
+    const trimmed = promptKey.trim().replace(/^["']+|["']+$/g, '');
     if (!trimmed) {
       setPromptTestMsg('Paste a key first to test it.');
       return;
     }
+
+    if (trimmed.startsWith('pk_') || trimmed.startsWith('sk_')) {
+      setPromptTestMsg('That looks like a Pollinations key (pk_/sk_). Paste it in Pollinations Flux Images below.');
+      return;
+    }
+
+    // Auto-detect provider from key prefix so pasting never fails from wrong tab selection
+    let effectiveProvider: PromptProvider = promptProvider;
+    if (trimmed.startsWith('AIza')) {
+      effectiveProvider = 'gemini';
+      setPromptProvider('gemini');
+    } else if (trimmed.startsWith('gsk_')) {
+      effectiveProvider = 'groq';
+      setPromptProvider('groq');
+    }
+
     setTestingPrompt(true);
     setPromptTestMsg(null);
     try {
-      if (promptProvider === 'gemini') {
+      if (effectiveProvider === 'gemini') {
+        // List models endpoint is instant, free, and never hits generation-model 404/quota
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(trimmed)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-              generationConfig: { maxOutputTokens: 8 },
-            }),
-          },
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmed)}`,
         );
         if (res.ok) {
-          await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
-          setPromptTestMsg('Gemini 2.5 Flash connected and saved.');
+          await onUpdateSettings({ promptProvider: 'gemini', promptApiKey: trimmed });
+          setPromptTestMsg('Gemini API key verified and saved.');
         } else {
-          const fallback = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(trimmed)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-                generationConfig: { maxOutputTokens: 8 },
-              }),
-            },
-          );
-          if (fallback.ok) {
-            await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
-            setPromptTestMsg('Gemini 2.0 Flash connected and saved.');
-          } else {
-            setPromptTestMsg(`Gemini rejected key (HTTP ${fallback.status}).`);
-          }
+          const errJson = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+          const detail = errJson?.error?.message || `HTTP ${res.status}`;
+          setPromptTestMsg(`Gemini rejected key: ${detail}`);
         }
       } else {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${trimmed}`,
-          },
-          body: JSON.stringify({
-            model: 'llama-3.1-8b-instant',
-            max_tokens: 8,
-            messages: [{ role: 'user', content: 'Reply with OK' }],
-          }),
+        const res = await fetch('https://api.groq.com/openai/v1/models', {
+          headers: { Authorization: `Bearer ${trimmed}` },
         });
         if (res.ok) {
-          await onUpdateSettings({ promptProvider, promptApiKey: trimmed });
-          setPromptTestMsg('Groq connected and saved.');
+          await onUpdateSettings({ promptProvider: 'groq', promptApiKey: trimmed });
+          setPromptTestMsg('Groq API key verified and saved.');
         } else {
-          setPromptTestMsg(`Groq rejected key (HTTP ${res.status}).`);
+          const errJson = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+          const detail = errJson?.error?.message || `HTTP ${res.status}`;
+          setPromptTestMsg(`Groq rejected key: ${detail}`);
         }
       }
     } catch {
-      setPromptTestMsg('Network error testing key. Check your connection.');
+      setPromptTestMsg('Network error testing key. Check your internet connection.');
     } finally {
       setTestingPrompt(false);
     }
   };
 
   const handleTestPollinationsKey = async () => {
-    const trimmed = apiKey.trim();
+    const trimmed = apiKey.trim().replace(/^["']+|["']+$/g, '');
     if (!trimmed) {
       setPollinationsTestMsg('Paste a Pollinations key first to test it.');
+      return;
+    }
+    if (trimmed.startsWith('AIza') || trimmed.startsWith('gsk_')) {
+      setPollinationsTestMsg('That looks like a Gemini/Groq key. Paste it in Story Bible & Director AI above.');
       return;
     }
     setTestingPollinations(true);
     setPollinationsTestMsg(null);
     try {
+      // Use ?key= query param (no CORS preflight) and default fast model
       const res = await fetch(
-        'https://gen.pollinations.ai/image/minimal%20paper%20lantern?width=256&height=256&seed=1&model=flux',
-        { headers: { Authorization: `Bearer ${trimmed}` } },
+        `https://gen.pollinations.ai/image/paper%20lantern?width=256&height=256&seed=1&key=${encodeURIComponent(trimmed)}`,
       );
       if (res.ok) {
         await onUpdateSettings({ pollinationsApiKey: trimmed });
-        setPollinationsTestMsg('Pollinations Flux connected and saved.');
+        setPollinationsTestMsg('Pollinations key verified and saved.');
       } else {
-        setPollinationsTestMsg(`Pollinations returned HTTP ${res.status}.`);
+        const body = (await res.text().catch(() => '')).slice(0, 120);
+        setPollinationsTestMsg(`Pollinations returned HTTP ${res.status}${body ? `: ${body}` : ''}`);
       }
     } catch {
       setPollinationsTestMsg('Network error testing Pollinations key.');
