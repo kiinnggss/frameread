@@ -12,6 +12,10 @@ npx tsc --noEmit
 npx tsc -p tsconfig.sw.json --noEmit
 echo "::endgroup::"
 
+echo "::group::Unit tests (Vitest)"
+npx vitest run
+echo "::endgroup::"
+
 echo "::group::Production build"
 npm run build
 echo "::endgroup::"
@@ -227,6 +231,23 @@ if command -v google-chrome >/dev/null 2>&1; then
     if (readerState.scrollWidth > readerState.innerWidth + 1) {
       throw new Error(`Reader mobile overflow: scrollWidth=${readerState.scrollWidth} > innerWidth=${readerState.innerWidth}`);
     }
+
+    // Verify hardware/gesture Back returns to Library instead of leaving the app
+    await evalJs(`(() => { window.history.back(); })()`);
+    let backToLibrary = false;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const bodyText = await evalJs(`(() => document.body.innerText || "")()`);
+      if (bodyText.includes("Library Shelf")) {
+        backToLibrary = true;
+        break;
+      }
+    }
+    if (!backToLibrary) {
+      throw new Error("Back navigation from Reader did not return to Library Shelf.");
+    }
+    console.log("Mobile Back navigation (Reader -> Library) verified.");
+
     if (errors.length > 0) {
       throw new Error("Runtime/console errors encountered: " + JSON.stringify(errors));
     }

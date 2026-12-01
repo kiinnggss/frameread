@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { BookRecord, DictionarySense } from '../types';
 
 export const STARTER_BOOK_ID = 'starter-baskervilles-1902';
@@ -115,6 +114,7 @@ p {
 `;
 
 export async function createStarterBook(): Promise<{ record: BookRecord; blob: Blob }> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
 
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });

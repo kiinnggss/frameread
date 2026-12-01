@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { Loader2 } from 'lucide-react';
 import { LibraryView } from './components/LibraryView';
-import { ReaderView } from './components/ReaderView';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { createStarterBook } from './data/starterBook';
 import {
@@ -30,6 +30,11 @@ import type {
   TypographySettings,
 } from './types';
 
+// Code-split heavy document engines (epubjs, pdfjs-dist, compromise) out of initial Library load
+const ReaderView = lazy(() =>
+  import('./components/ReaderView').then((mod) => ({ default: mod.ReaderView })),
+);
+
 const THEME_META_COLORS: Record<ReaderTheme, string> = {
   paper: '#F8F5EE',
   sepia: '#EFE6D5',
@@ -48,6 +53,9 @@ export function App() {
   const [linkedFolderName, setLinkedFolderName] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const booksRef = useRef<BookRecord[]>([]);
+  booksRef.current = books;
 
   const showTransientBanner = useCallback((message: string) => {
     setStatusBanner(message);
@@ -71,13 +79,72 @@ export function App() {
     return all;
   }, []);
 
+  // Seed root library history entry and handle Android hardware/gesture Back cleanly
+  useEffect(() => {
+    if (!window.history.state?.frView) {
+      window.history.replaceState({ frView: 'library' }, '');
+    }
+
+    const onPopState = (e: PopStateEvent) => {
+      const view = e.state?.frView as string | undefined;
+      if (!view || view === 'library') {
+        setShowSettings(false);
+        setActiveBook(null);
+        void refreshLibrary();
+      } else if (view === 'settings') {
+        setActiveBook(null);
+        setShowSettings(true);
+      } else if (view === 'reader' && typeof e.state?.bookId === 'string') {
+        setShowSettings(false);
+        setActiveBook((curr) => {
+          if (curr?.id === e.state.bookId) return curr;
+          return booksRef.current.find((b) => b.id === e.state.bookId) ?? curr;
+        });
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [refreshLibrary]);
+
   const handleOpenBook = useCallback(async (book: BookRecord) => {
     const updated = (await updateBookProgress(book.id, { lastOpenedAt: Date.now() })) ?? book;
+    if (window.history.state?.frView !== 'reader' || window.history.state?.bookId !== updated.id) {
+      window.history.pushState({ frView: 'reader', bookId: updated.id }, '');
+    }
+    setShowSettings(false);
     setActiveBook(updated);
     setBooks((prev) => {
       const rest = prev.filter((b) => b.id !== updated.id);
       return [updated, ...rest];
     });
+  }, []);
+
+  const handleReturnToLibrary = useCallback(() => {
+    const view = window.history.state?.frView;
+    if (view === 'reader') {
+      window.history.back();
+    } else if (view === 'reader-overlay') {
+      window.history.go(-2);
+    } else {
+      setActiveBook(null);
+      void refreshLibrary();
+    }
+  }, [refreshLibrary]);
+
+  const handleOpenSettings = useCallback(() => {
+    if (window.history.state?.frView !== 'settings') {
+      window.history.pushState({ frView: 'settings' }, '');
+    }
+    setShowSettings(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    if (window.history.state?.frView === 'settings') {
+      window.history.back();
+    } else {
+      setShowSettings(false);
+    }
   }, []);
 
   // Boot pipeline: load settings, seed starter noir book once, consume Share Target inbox & launchQueue, check linked folder
@@ -108,7 +175,11 @@ export function App() {
         const latestShared = sharedBooks[sharedBooks.length - 1];
         await handleOpenBook(latestShared);
         if (window.location.search.includes('shared=')) {
-          window.history.replaceState({}, '', import.meta.env.BASE_URL);
+          window.history.replaceState(
+            { frView: 'reader', bookId: latestShared.id },
+            '',
+            import.meta.env.BASE_URL,
+          );
         }
         return;
       }
@@ -267,21 +338,31 @@ export function App() {
   return (
     <div className="paper-grain min-h-screen bg-paper-bg text-paper-ink">
       {activeBook ? (
-        <ReaderView
-          book={activeBook}
-          theme={settings.theme}
-          typography={settings.typography}
-          pollinationsApiKey={settings.pollinationsApiKey}
-          promptProvider={settings.promptProvider}
-          promptApiKey={settings.promptApiKey}
-          onThemeChange={(theme) => void handleUpdateSettings({ theme })}
-          onTypographyChange={handleUpdateTypography}
-          onBookUpdated={handleBookUpdated}
-          onBack={() => {
-            setActiveBook(null);
-            void refreshLibrary();
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-paper-bg text-paper-ink">
+              <Loader2 className="h-5 w-5 animate-spin text-paper-accent" />
+              <p className="font-mono text-[11px] uppercase tracking-widest text-paper-muted">
+                Opening Reader...
+              </p>
+            </div>
+          }
+        >
+          <ReaderView
+            book={activeBook}
+            theme={settings.theme}
+            typography={settings.typography}
+            pdfDarkInvert={settings.pdfDarkInvert}
+            pollinationsApiKey={settings.pollinationsApiKey}
+            promptProvider={settings.promptProvider}
+            promptApiKey={settings.promptApiKey}
+            onThemeChange={(theme) => void handleUpdateSettings({ theme })}
+            onTypographyChange={handleUpdateTypography}
+            onPdfDarkInvertChange={(pdfDarkInvert) => void handleUpdateSettings({ pdfDarkInvert })}
+            onBookUpdated={handleBookUpdated}
+            onBack={handleReturnToLibrary}
+          />
+        </Suspense>
       ) : (
         <LibraryView
           books={books}
@@ -296,7 +377,7 @@ export function App() {
           onSyncFolder={handleSyncFolder}
           onImportFiles={handleImportFiles}
           onCycleTheme={handleCycleTheme}
-          onOpenSettings={() => setShowSettings(true)}
+          onOpenSettings={handleOpenSettings}
         />
       )}
 
@@ -307,7 +388,7 @@ export function App() {
             linkedFolderName={linkedFolderName}
             onUpdateSettings={handleUpdateSettings}
             onUnlinkFolder={handleUnlinkFolder}
-            onClose={() => setShowSettings(false)}
+            onClose={handleCloseSettings}
           />
         )}
       </AnimatePresence>

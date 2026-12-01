@@ -6,8 +6,12 @@ interface TypographyPillProps {
   theme: ReaderTheme;
   typography: TypographySettings;
   isPdf: boolean;
+  pdfDarkInvert?: boolean;
+  pdfZoom?: number;
   onThemeChange: (theme: ReaderTheme) => void;
   onTypographyChange: (next: TypographySettings) => void;
+  onPdfDarkInvertChange?: (invert: boolean) => void;
+  onPdfZoomChange?: (zoom: number) => void;
 }
 
 const THEMES: Array<{ id: ReaderTheme; label: string; swatch: string; ink: string }> = [
@@ -20,8 +24,12 @@ export function TypographyPill({
   theme,
   typography,
   isPdf,
+  pdfDarkInvert = true,
+  pdfZoom = 1,
   onThemeChange,
   onTypographyChange,
+  onPdfDarkInvertChange,
+  onPdfZoomChange,
 }: TypographyPillProps) {
   const update = (patch: Partial<TypographySettings>) => {
     onTypographyChange({ ...typography, ...patch });
@@ -56,7 +64,72 @@ export function TypographyPill({
         ))}
       </div>
 
-      {!isPdf && (
+      {isPdf ? (
+        <div className="mt-4 space-y-3.5 border-t border-paper-hairline pt-3.5">
+          {/* Mobile & desktop PDF zoom */}
+          {onPdfZoomChange && (
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+                PDF Zoom
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onPdfZoomChange(Math.max(0.7, Number((pdfZoom - 0.15).toFixed(2))))}
+                  disabled={pdfZoom <= 0.7}
+                  aria-label="Zoom out PDF"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPdfZoomChange(1)}
+                  className="w-12 text-center font-mono text-xs text-paper-ink"
+                >
+                  {Math.round(pdfZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPdfZoomChange(Math.min(2.4, Number((pdfZoom + 0.15).toFixed(2))))}
+                  disabled={pdfZoom >= 2.4}
+                  aria-label="Zoom in PDF"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Dark-mode PDF invert toggle */}
+          {onPdfDarkInvertChange && (
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-paper-ink">Night Invert in Obsidian</p>
+                <p className="font-mono text-[10px] text-paper-muted">Softens white PDF pages at night</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={pdfDarkInvert}
+                onClick={() => onPdfDarkInvertChange(!pdfDarkInvert)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                  pdfDarkInvert
+                    ? 'border-paper-accent bg-paper-accent'
+                    : 'border-paper-hairline bg-paper-surface'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                    pdfDarkInvert ? 'translate-x-5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="mt-4 space-y-3.5 border-t border-paper-hairline pt-3.5">
           {/* Font family toggle */}
           <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">

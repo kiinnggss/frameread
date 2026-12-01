@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   List,
   Loader2,
+  Search,
   Type,
   X,
   ZoomIn,
@@ -35,12 +36,14 @@ import type {
   PromptProvider,
   ReaderTheme,
   SavedWordRecord,
+  SearchMatch,
   SelectionContext,
   TocItem,
   TypographySettings,
 } from '../types';
 import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
 import { DictionaryPopover } from './DictionaryPopover';
+import { PdfScrollViewer, type PdfScrollViewerHandle } from './PdfScrollViewer';
 import { SelectionPill } from './SelectionPill';
 import { TypographyPill } from './TypographyPill';
 import { VisualizeSceneSheet } from './VisualizeSceneSheet';
@@ -49,11 +52,13 @@ interface ReaderViewProps {
   book: BookRecord;
   theme: ReaderTheme;
   typography: TypographySettings;
+  pdfDarkInvert: boolean;
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
   onThemeChange: (theme: ReaderTheme) => void;
   onTypographyChange: (next: TypographySettings) => void;
+  onPdfDarkInvertChange: (invert: boolean) => void;
   onBookUpdated: (book: BookRecord) => void;
   onBack: () => void;
 }
@@ -62,11 +67,13 @@ export function ReaderView({
   book,
   theme,
   typography,
+  pdfDarkInvert,
   pollinationsApiKey,
   promptProvider,
   promptApiKey,
   onThemeChange,
   onTypographyChange,
+  onPdfDarkInvertChange,
   onBookUpdated,
   onBack,
 }: ReaderViewProps) {
@@ -76,6 +83,7 @@ export function ReaderView({
   const [chromeVisible, setChromeVisible] = useState(true);
   const [showTypography, setShowTypography] = useState(false);
   const [showToc, setShowToc] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [companionTab, setCompanionTab] = useState<CompanionTab | null>(null);
 
   const [selection, setSelection] = useState<SelectionContext | null>(null);
@@ -85,17 +93,54 @@ export function ReaderView({
   const [pinnedScenes, setPinnedScenes] = useState<PinnedSceneRecord[]>([]);
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
 
+  // In-book search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+
   // Location & scrubber state
   const [percentage, setPercentage] = useState(book.percentage);
   const [chapterLabel, setChapterLabel] = useState('');
   const [pdfZoom, setPdfZoom] = useState(1);
 
   const epubContainerRef = useRef<HTMLDivElement | null>(null);
-  const pdfHostRef = useRef<HTMLDivElement | null>(null);
-  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pdfTextLayerRef = useRef<HTMLDivElement | null>(null);
-  const lastScrollYRef = useRef(0);
-  const pdfTouchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const pdfViewerRef = useRef<PdfScrollViewerHandle | null>(null);
+
+  const hasActiveOverlay = Boolean(
+    visualizeExcerpt || companionTab || showToc || showSearch || showTypography || selection,
+  );
+
+  // Push a single `reader-overlay` history state whenever an overlay opens
+  // so Android Back closes the overlay instead of exiting the reader.
+  useEffect(() => {
+    if (hasActiveOverlay && window.history.state?.frView !== 'reader-overlay') {
+      window.history.pushState({ frView: 'reader-overlay', bookId: book.id }, '');
+    }
+  }, [hasActiveOverlay, book.id]);
+
+  // Listen for Android Back popping `reader-overlay` back to `reader`
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state?.frView === 'reader') {
+        setVisualizeExcerpt(null);
+        setCompanionTab(null);
+        setShowToc(false);
+        setShowSearch(false);
+        setShowTypography(false);
+        setSelection(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const closeOverlayCleanly = useCallback((clearFn: () => void) => {
+    clearFn();
+    if (window.history.state?.frView === 'reader-overlay') {
+      window.history.back();
+    }
+  }, []);
 
   // Load book binary + companion records from IndexedDB
   useEffect(() => {
@@ -103,6 +148,9 @@ export function ReaderView({
     setBlob(null);
     setLoadError(null);
     setSelection(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    setHasSearched(false);
 
     Promise.all([
       getBookBlob(book.id),
@@ -134,6 +182,11 @@ export function ReaderView({
   const handleToggleChrome = useCallback(() => {
     setShowTypography(false);
     setChromeVisible((prev) => !prev);
+  }, []);
+
+  const handleScrollDown = useCallback(() => {
+    setChromeVisible(false);
+    setShowTypography(false);
   }, []);
 
   const handleEpubLocation = useCallback(
@@ -175,11 +228,6 @@ export function ReaderView({
     }
   }, []);
 
-  const handleScrollDown = useCallback(() => {
-    setChromeVisible(false);
-    setShowTypography(false);
-  }, []);
-
   const epub = useEpubEngine({
     containerRef: epubContainerRef,
     blob: book.format === 'epub' ? blob : null,
@@ -194,15 +242,18 @@ export function ReaderView({
   });
 
   const pdf = usePdfEngine({
-    canvasRef: pdfCanvasRef,
-    textLayerRef: pdfTextLayerRef,
-    pageHostRef: pdfHostRef,
     blob: book.format === 'pdf' ? blob : null,
     initialPage: book.pageNumber,
-    zoom: pdfZoom,
     onPageChange: handlePdfPageChange,
-    onSelect: handleSelection,
   });
+
+  const jumpToPdfPage = useCallback(
+    (page: number) => {
+      pdfViewerRef.current?.scrollToPage(page);
+      pdf.reportVisiblePage(page);
+    },
+    [pdf],
+  );
 
   // Keyboard navigation on desktop
   useEffect(() => {
@@ -211,22 +262,40 @@ export function ReaderView({
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
       if (e.key === 'Escape') {
-        setSelection(null);
-        setShowTypography(false);
-        setShowToc(false);
-        setVisualizeExcerpt(null);
-        setCompanionTab(null);
-      } else if (e.key === 'ArrowRight' && !visualizeExcerpt && !companionTab) {
+        closeOverlayCleanly(() => {
+          setSelection(null);
+          setShowTypography(false);
+          setShowToc(false);
+          setShowSearch(false);
+          setVisualizeExcerpt(null);
+          setCompanionTab(null);
+        });
+      } else if (e.key === 'ArrowRight' && !hasActiveOverlay) {
         if (book.format === 'epub') epub.nextPage();
-        else pdf.nextPage();
-      } else if (e.key === 'ArrowLeft' && !visualizeExcerpt && !companionTab) {
+        else jumpToPdfPage(pdf.pageNumber + 1);
+      } else if (e.key === 'ArrowLeft' && !hasActiveOverlay) {
         if (book.format === 'epub') epub.prevPage();
-        else pdf.prevPage();
+        else jumpToPdfPage(pdf.pageNumber - 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [book.format, epub, pdf, visualizeExcerpt, companionTab]);
+  }, [book.format, epub, pdf.pageNumber, jumpToPdfPage, hasActiveOverlay, closeOverlayCleanly]);
+
+  // In-book search handler
+  const handleRunSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    setSearching(true);
+    setHasSearched(true);
+    try {
+      const hits = book.format === 'epub' ? await epub.searchBook(q) : await pdf.searchBook(q);
+      setSearchResults(hits);
+    } finally {
+      setSearching(false);
+    }
+  };
 
   // Companion CRUD handlers
   const isWordSaved = useCallback(
@@ -286,10 +355,10 @@ export function ReaderView({
     };
     await saveHighlight(record);
     setHighlights((prev) => [record, ...prev]);
-    setSelection(null);
+    closeOverlayCleanly(() => setSelection(null));
     if (book.format === 'epub') epub.clearSelection();
     else pdf.clearSelection();
-  }, [book.id, book.format, epub, pdf, selection]);
+  }, [book.id, book.format, epub, pdf, selection, closeOverlayCleanly]);
 
   const handleDeleteHighlight = useCallback(async (id: string) => {
     await deleteHighlight(id);
@@ -301,52 +370,11 @@ export function ReaderView({
       if (book.format === 'epub' && hl.cfiRange) {
         epub.goToTarget(hl.cfiRange);
       } else if (book.format === 'pdf' && hl.pageNumber) {
-        pdf.goToPage(hl.pageNumber);
+        jumpToPdfPage(hl.pageNumber);
       }
     },
-    [book.format, epub, pdf],
+    [book.format, epub, jumpToPdfPage],
   );
-
-  const activePdfHighlights = useMemo(
-    () => highlights.filter((h) => h.format === 'pdf' && h.pageNumber === pdf.pageNumber),
-    [highlights, pdf.pageNumber],
-  );
-
-  const handlePdfScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const y = e.currentTarget.scrollTop;
-    if (Math.abs(y - lastScrollYRef.current) > 18) {
-      if (y > lastScrollYRef.current && chromeVisible) {
-        setChromeVisible(false);
-        setShowTypography(false);
-      }
-      lastScrollYRef.current = y;
-    }
-  };
-
-  const handlePdfTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    pdfTouchStartRef.current = {
-      x: e.touches[0].clientX,
-      y: e.touches[0].clientY,
-      time: Date.now(),
-    };
-  };
-
-  const handlePdfTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    const start = pdfTouchStartRef.current;
-    pdfTouchStartRef.current = null;
-    if (!start || e.changedTouches.length !== 1) return;
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
-
-    const dx = e.changedTouches[0].clientX - start.x;
-    const dy = e.changedTouches[0].clientY - start.y;
-    const dt = Date.now() - start.time;
-    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) {
-      if (dx < 0) pdf.nextPage();
-      else pdf.prevPage();
-    }
-  };
 
   const renderTocList = (items: TocItem[], depth = 0) => (
     <ul className={depth > 0 ? 'ml-4 border-l border-paper-hairline pl-3' : 'space-y-1'}>
@@ -356,7 +384,7 @@ export function ReaderView({
             type="button"
             onClick={() => {
               epub.goToTarget(item.href);
-              setShowToc(false);
+              closeOverlayCleanly(() => setShowToc(false));
             }}
             className="w-full rounded-lg px-2.5 py-2 text-left font-serif text-sm text-paper-ink transition hover:bg-paper-surface hover:text-paper-accent"
           >
@@ -404,6 +432,18 @@ export function ReaderView({
               </div>
 
               <div className="relative flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTypography(false);
+                    setShowSearch(true);
+                  }}
+                  aria-label="Search inside book"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+
                 {book.format === 'epub' && epub.toc.length > 0 && (
                   <button
                     type="button"
@@ -457,8 +497,12 @@ export function ReaderView({
                   theme={theme}
                   typography={typography}
                   isPdf={book.format === 'pdf'}
+                  pdfDarkInvert={pdfDarkInvert}
+                  pdfZoom={pdfZoom}
                   onThemeChange={onThemeChange}
                   onTypographyChange={onTypographyChange}
+                  onPdfDarkInvertChange={onPdfDarkInvertChange}
+                  onPdfZoomChange={setPdfZoom}
                 />
               )}
             </AnimatePresence>
@@ -496,51 +540,22 @@ export function ReaderView({
             <div ref={epubContainerRef} className="h-full w-full max-w-4xl" />
           </div>
         ) : (
-          <div
-            ref={pdfHostRef}
-            onScroll={handlePdfScroll}
-            onTouchStart={handlePdfTouchStart}
-            onTouchEnd={handlePdfTouchEnd}
-            onClick={(e) => {
-              const sel = window.getSelection();
-              if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
-              if ((e.target as HTMLElement).closest('button')) return;
-              setSelection(null);
-              handleToggleChrome();
-            }}
-            className="flex h-full w-full justify-center overflow-auto px-3 py-16"
-          >
-            <div
-              style={{
-                width: pdf.pageDimensions.width ? `${pdf.pageDimensions.width}px` : undefined,
-                height: pdf.pageDimensions.height ? `${pdf.pageDimensions.height}px` : undefined,
-              }}
-              className="relative my-auto shrink-0 overflow-hidden rounded-sm border border-paper-hairline bg-white shadow-editorial"
-            >
-              <canvas ref={pdfCanvasRef} className="block" />
-
-              {/* Persistent normalized PDF highlights */}
-              <div className="pointer-events-none absolute inset-0 z-[1]">
-                {activePdfHighlights.map((hl) =>
-                  (hl.rects ?? []).map((r, i) => (
-                    <div
-                      key={`${hl.id}-${i}`}
-                      style={{
-                        left: `${r.x * 100}%`,
-                        top: `${r.y * 100}%`,
-                        width: `${r.width * 100}%`,
-                        height: `${r.height * 100}%`,
-                      }}
-                      className="absolute rounded-[2px] bg-[#8B74FF]/30 mix-blend-multiply"
-                    />
-                  )),
-                )}
-              </div>
-
-              {/* Precisely aligned selectable HTML TextLayer */}
-              <div ref={pdfTextLayerRef} className="fr-pdf-text-layer" />
-            </div>
-          </div>
+          <PdfScrollViewer
+            ref={pdfViewerRef}
+            pdfDoc={pdf.pdfDoc}
+            totalPages={pdf.totalPages}
+            initialPage={book.pageNumber}
+            pageAspectRatio={pdf.pageAspectRatio}
+            zoom={pdfZoom}
+            theme={theme}
+            pdfDarkInvert={pdfDarkInvert}
+            highlights={highlights}
+            onZoomChange={setPdfZoom}
+            onVisiblePageChange={pdf.reportVisiblePage}
+            onSelect={handleSelection}
+            onTapPage={handleToggleChrome}
+            onScrollDown={handleScrollDown}
+          />
         )}
       </main>
 
@@ -554,11 +569,13 @@ export function ReaderView({
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="glass-surface absolute inset-x-0 bottom-0 z-30 border-t border-paper-hairline pb-safe"
           >
-            <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2.5">
+            <div className="mx-auto flex max-w-3xl items-center gap-2.5 px-3 py-2.5 sm:gap-3 sm:px-4">
               <button
                 type="button"
-                onClick={() => (book.format === 'epub' ? epub.prevPage() : pdf.prevPage())}
-                aria-label="Previous page"
+                onClick={() =>
+                  book.format === 'epub' ? epub.prevPage() : jumpToPdfPage(pdf.pageNumber - 1)
+                }
+                aria-label="Previous section or page"
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -571,7 +588,7 @@ export function ReaderView({
                     min={1}
                     max={pdf.totalPages}
                     value={pdf.pageNumber}
-                    onChange={(e) => pdf.goToPage(Number(e.target.value))}
+                    onChange={(e) => jumpToPdfPage(Number(e.target.value))}
                     aria-label="PDF page scrubber"
                     className="fr-slider w-full"
                   />
@@ -601,7 +618,7 @@ export function ReaderView({
               </div>
 
               {book.format === 'pdf' && (
-                <div className="hidden items-center gap-1 sm:flex">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setPdfZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
@@ -610,12 +627,12 @@ export function ReaderView({
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </button>
-                  <span className="w-10 text-center font-mono text-[10px] text-paper-muted">
+                  <span className="hidden w-10 text-center font-mono text-[10px] text-paper-muted sm:inline-block">
                     {Math.round(pdfZoom * 100)}%
                   </span>
                   <button
                     type="button"
-                    onClick={() => setPdfZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                    onClick={() => setPdfZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
                     aria-label="Zoom in"
                     className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted hover:text-paper-ink"
                   >
@@ -626,8 +643,10 @@ export function ReaderView({
 
               <button
                 type="button"
-                onClick={() => (book.format === 'epub' ? epub.nextPage() : pdf.nextPage())}
-                aria-label="Next page"
+                onClick={() =>
+                  book.format === 'epub' ? epub.nextPage() : jumpToPdfPage(pdf.pageNumber + 1)
+                }
+                aria-label="Next section or page"
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -645,7 +664,7 @@ export function ReaderView({
             isWordSaved={isWordSaved}
             onSaveWord={handleSaveWord}
             onClose={() => {
-              setSelection(null);
+              closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();
               else pdf.clearSelection();
             }}
@@ -664,7 +683,7 @@ export function ReaderView({
             }}
             onHighlight={() => void handleHighlightSelection()}
             onDismiss={() => {
-              setSelection(null);
+              closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();
               else pdf.clearSelection();
             }}
@@ -685,8 +704,108 @@ export function ReaderView({
             promptProvider={promptProvider}
             promptApiKey={promptApiKey}
             onPinScene={handlePinScene}
-            onClose={() => setVisualizeExcerpt(null)}
+            onClose={() => closeOverlayCleanly(() => setVisualizeExcerpt(null))}
           />
+        )}
+      </AnimatePresence>
+
+      {/* In-Book Search Drawer */}
+      <AnimatePresence>
+        {showSearch && (
+          <div className="fixed inset-0 z-50 flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => closeOverlayCleanly(() => setShowSearch(false))}
+              className="fixed inset-0 bg-black/35 backdrop-blur-[2px]"
+            />
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              className="relative z-10 flex h-full w-full max-w-[380px] flex-col border-l border-paper-hairline bg-paper-bg text-paper-ink shadow-popover"
+            >
+              <div className="flex items-center justify-between border-b border-paper-hairline px-5 py-4 pt-safe">
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                    Search Volume
+                  </p>
+                  <h2 className="truncate font-serif text-base font-medium">{book.title}</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeOverlayCleanly(() => setShowSearch(false))}
+                  aria-label="Close search"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-paper-muted hover:bg-paper-surface"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleRunSearch(e)} className="border-b border-paper-hairline p-4">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Find word or phrase in book..."
+                    autoFocus
+                    className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 text-xs text-paper-ink outline-none focus:border-paper-accent"
+                  />
+                  <button
+                    type="submit"
+                    disabled={searching || searchQuery.trim().length < 2}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-paper-accent px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                    <span>Find</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="flex-1 overflow-y-auto p-4 pb-safe">
+                {searching && (
+                  <div className="flex items-center gap-2 py-6 text-xs text-paper-muted">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-paper-accent" />
+                    <span>Scanning pages...</span>
+                  </div>
+                )}
+
+                {!searching && hasSearched && searchResults.length === 0 && (
+                  <p className="py-6 text-center text-xs text-paper-muted">
+                    No matches found for &ldquo;{searchQuery.trim()}&rdquo;.
+                  </p>
+                )}
+
+                {!searching && searchResults.length > 0 && (
+                  <ul className="space-y-2">
+                    {searchResults.map((hit) => (
+                      <li key={hit.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hit.cfi) epub.goToTarget(hit.cfi);
+                            else if (hit.pageNumber) jumpToPdfPage(hit.pageNumber);
+                            closeOverlayCleanly(() => setShowSearch(false));
+                          }}
+                          className="w-full rounded-xl border border-paper-hairline bg-paper-surface/50 p-3 text-left transition hover:border-paper-accent"
+                        >
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-paper-accent">
+                            {hit.label}
+                          </span>
+                          <p className="mt-1 line-clamp-3 font-serif text-xs leading-relaxed text-paper-ink">
+                            {hit.excerpt}
+                          </p>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </motion.aside>
+          </div>
         )}
       </AnimatePresence>
 
@@ -698,7 +817,7 @@ export function ReaderView({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setShowToc(false)}
+              onClick={() => closeOverlayCleanly(() => setShowToc(false))}
               className="fixed inset-0 bg-black/35 backdrop-blur-[2px]"
             />
             <motion.aside
@@ -717,7 +836,7 @@ export function ReaderView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowToc(false)}
+                  onClick={() => closeOverlayCleanly(() => setShowToc(false))}
                   aria-label="Close contents"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full text-paper-muted hover:bg-paper-surface"
                 >
@@ -745,7 +864,7 @@ export function ReaderView({
             onDeleteScene={handleDeleteScene}
             onDeleteHighlight={handleDeleteHighlight}
             onJumpToHighlight={handleJumpToHighlight}
-            onClose={() => setCompanionTab(null)}
+            onClose={() => closeOverlayCleanly(() => setCompanionTab(null))}
           />
         )}
       </AnimatePresence>

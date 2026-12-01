@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Sun,
   Trash2,
@@ -83,9 +84,25 @@ export function LibraryView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pullStartY, setPullStartY] = useState<number | null>(null);
   const [pullDistance, setPullDistance] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [formatFilter, setFormatFilter] = useState<'all' | 'epub' | 'pdf'>('all');
+  const [sortBy, setSortBy] = useState<'recent' | 'title'>('recent');
 
   const canPickFolder = isDirectoryPickerSupported();
   const continueBook = books.find((b) => b.lastOpenedAt !== null) ?? books[0] ?? null;
+
+  const filteredBooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = books.filter((b) => {
+      if (formatFilter !== 'all' && b.format !== formatFilter) return false;
+      if (!q) return true;
+      return b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q);
+    });
+    if (sortBy === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return list;
+  }, [books, searchQuery, formatFilter, sortBy]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (window.scrollY <= 4 && e.touches.length === 1) {
@@ -334,25 +351,68 @@ export function LibraryView({
           </section>
         )}
 
-        {/* Shelf Header */}
+        {/* Shelf Header + Search/Filter */}
         <section>
-          <div className="mb-5 flex items-baseline justify-between">
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-serif text-xl font-medium tracking-tight">Library Shelf</h2>
             <span className="font-mono text-[11px] text-paper-muted">
-              {books.length} {books.length === 1 ? 'volume' : 'volumes'}
+              {filteredBooks.length} {filteredBooks.length === 1 ? 'volume' : 'volumes'}
             </span>
           </div>
 
-          {books.length === 0 ? (
+          {books.length > 0 && (
+            <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-paper-muted" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title or author..."
+                  className="w-full rounded-full border border-paper-hairline bg-paper-surface/55 py-1.5 pl-9 pr-3 text-xs text-paper-ink outline-none focus:border-paper-accent"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['all', 'epub', 'pdf'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setFormatFilter(fmt)}
+                    className={`rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-wider transition ${
+                      formatFilter === fmt
+                        ? 'bg-paper-ink text-paper-bg'
+                        : 'border border-paper-hairline text-paper-muted hover:text-paper-ink'
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSortBy((s) => (s === 'recent' ? 'title' : 'recent'))}
+                  className="rounded-full border border-paper-hairline px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-paper-muted transition hover:border-paper-accent hover:text-paper-ink"
+                >
+                  Sort: {sortBy}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {filteredBooks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-paper-hairline px-6 py-14 text-center">
-              <p className="font-serif text-xl text-paper-ink">Your shelf is quiet</p>
+              <p className="font-serif text-xl text-paper-ink">
+                {books.length === 0 ? 'Your shelf is quiet' : 'No matching volumes'}
+              </p>
               <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-paper-muted">
-                Import `.epub` or `.pdf` files, link your local Downloads or Books folder, or share any book directly to FrameRead from Android.
+                {books.length === 0
+                  ? 'Import .epub or .pdf files, link your local Downloads or Books folder, or share any book directly to FrameRead from Android.'
+                  : 'Try clearing your search or switching the format filter.'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 md:grid-cols-4">
-              {books.map((book) => (
+              {filteredBooks.map((book) => (
                 <article key={book.id} className="group flex flex-col">
                   <div className="relative">
                     <button

@@ -545,12 +545,12 @@ async function tryPollinations(
     }
   }
 
-  // Tier 2 Primary: keyless image.pollinations.ai with Flux + enhance
+  // Tier 2 Primary: keyless image.pollinations.ai with Flux + enhance (12s fast-fail to AI Horde)
   const url = `https://image.pollinations.ai/prompt/${encoded}?width=768&height=512&seed=${seed}&model=flux&enhance=true&nologo=true`;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
-  const timeout = window.setTimeout(() => controller.abort(), 28000);
+  const timeout = window.setTimeout(() => controller.abort(), 12000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (res.status === 402 || res.status === 429 || !res.ok) {

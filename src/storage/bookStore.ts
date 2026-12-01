@@ -78,6 +78,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     lineHeight: 1.72,
     columnWidth: 68,
   },
+  pdfDarkInvert: true,
   pollinationsApiKey: '',
   promptProvider: 'gemini',
   promptApiKey: '',
@@ -325,6 +326,7 @@ export async function getSettings(): Promise<AppSettings> {
       ...DEFAULT_SETTINGS.typography,
       ...(saved.typography ?? {}),
     },
+    pdfDarkInvert: saved.pdfDarkInvert ?? DEFAULT_SETTINGS.pdfDarkInvert,
     pollinationsApiKey: saved.pollinationsApiKey ?? '',
     promptProvider: saved.promptProvider ?? DEFAULT_SETTINGS.promptProvider,
     promptApiKey: saved.promptApiKey ?? '',
@@ -338,4 +340,100 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
     id: 'app-settings',
     ...settings,
   });
+}
+
+// ---- Backup Export & Import (Highlights, Saved Words, Story Board) ----
+
+interface SerializedPinnedScene extends Omit<PinnedSceneRecord, 'imageBlob'> {
+  imageDataUrl: string | null;
+}
+
+export interface FrameReadBackupPayload {
+  version: 1;
+  exportedAt: number;
+  highlights: HighlightRecord[];
+  savedWords: SavedWordRecord[];
+  pinnedScenes: SerializedPinnedScene[];
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(dataUrl);
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
+export async function exportReaderBackup(): Promise<FrameReadBackupPayload> {
+  const db = await getDb();
+  const [highlights, savedWords, rawScenes] = await Promise.all([
+    db.getAll('highlights'),
+    db.getAll('savedWords'),
+    db.getAll('pinnedScenes'),
+  ]);
+
+  const pinnedScenes: SerializedPinnedScene[] = await Promise.all(
+    rawScenes.map(async ({ imageBlob, ...rest }) => ({
+      ...rest,
+      imageDataUrl: imageBlob ? await blobToDataUrl(imageBlob) : null,
+    })),
+  );
+
+  return {
+    version: 1,
+    exportedAt: Date.now(),
+    highlights,
+    savedWords,
+    pinnedScenes,
+  };
+}
+
+export async function importReaderBackup(payload: FrameReadBackupPayload): Promise<{
+  highlights: number;
+  savedWords: number;
+  pinnedScenes: number;
+}> {
+  if (!payload || payload.version !== 1) {
+    throw new Error('Unrecognized FrameRead backup file.');
+  }
+
+  const db = await getDb();
+  const highlights = Array.isArray(payload.highlights) ? payload.highlights : [];
+  const savedWords = Array.isArray(payload.savedWords) ? payload.savedWords : [];
+  const serializedScenes = Array.isArray(payload.pinnedScenes) ? payload.pinnedScenes : [];
+
+  const scenesToStore: PinnedSceneRecord[] = await Promise.all(
+    serializedScenes.map(async ({ imageDataUrl, ...rest }) => ({
+      ...rest,
+      imageBlob: imageDataUrl ? await dataUrlToBlob(imageDataUrl) : null,
+    })),
+  );
+
+  const tx = db.transaction(['highlights', 'savedWords', 'pinnedScenes'], 'readwrite');
+  for (const hl of highlights) {
+    if (hl?.id && hl?.bookId) await tx.objectStore('highlights').put(hl);
+  }
+  for (const w of savedWords) {
+    if (w?.id && w?.bookId) await tx.objectStore('savedWords').put(w);
+  }
+  for (const s of scenesToStore) {
+    if (s?.id && s?.bookId) await tx.objectStore('pinnedScenes').put(s);
+  }
+  await tx.done;
+
+  return {
+    highlights: highlights.length,
+    savedWords: savedWords.length,
+    pinnedScenes: scenesToStore.length,
+  };
 }

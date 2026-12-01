@@ -16,10 +16,19 @@ export type PromptProvider = 'gemini' | 'groq';
 export interface AppSettings {
   theme: ReaderTheme;
   typography: TypographySettings;
+  pdfDarkInvert: boolean;
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
   starterSeeded: boolean;
+}
+
+export interface SearchMatch {
+  id: string;
+  excerpt: string;
+  cfi?: string;
+  pageNumber?: number;
+  label: string;
 }
 
 export interface BookRecord {

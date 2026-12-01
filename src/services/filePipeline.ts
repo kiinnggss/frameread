@@ -1,6 +1,4 @@
-import JSZip from 'jszip';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   findBookBySignature,
   getLinkedFolder,
@@ -17,8 +15,6 @@ import type {
   FolderPermissionState,
   SyncResult,
 } from '../types';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export function buildFileSignature(file: { name: string; size: number; lastModified: number }): string {
   return `${file.name.toLowerCase()}::${file.size}::${file.lastModified}`;
@@ -64,6 +60,7 @@ async function extractEpubMetadata(blob: Blob, fallbackTitle: string): Promise<{
   coverDataUrl: string | null;
 }> {
   try {
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(blob);
     const containerXml = await zip.file('META-INF/container.xml')?.async('string');
     if (!containerXml) {
@@ -156,8 +153,13 @@ async function extractPdfMetadata(blob: Blob, fallbackTitle: string): Promise<{
   totalPages: number | null;
   coverDataUrl: string | null;
 }> {
-  let doc: pdfjsLib.PDFDocumentProxy | null = null;
+  let doc: PDFDocumentProxy | null = null;
   try {
+    const [pdfjsLib, workerMod] = await Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     const buffer = await blob.arrayBuffer();
     const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
     doc = await loadingTask.promise;

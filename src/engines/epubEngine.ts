@@ -3,6 +3,7 @@ import ePub, { type Book, type Contents, type NavItem, type Rendition } from 'ep
 import type {
   HighlightRecord,
   ReaderTheme,
+  SearchMatch,
   SelectionContext,
   SelectionRect,
   TocItem,
@@ -609,6 +610,56 @@ export function useEpubEngine({
     }
   }, []);
 
+  const searchBook = useCallback(async (query: string): Promise<SearchMatch[]> => {
+    const book = bookRef.current;
+    const trimmed = query.trim();
+    if (!book || trimmed.length < 2) return [];
+
+    interface SpineSectionLike {
+      href: string;
+      load: (loader: unknown) => Promise<unknown>;
+      find: (q: string) => Array<{ cfi: string; excerpt: string }>;
+      unload: () => void;
+    }
+
+    const spineItems = ((book.spine as unknown as { spineItems?: SpineSectionLike[] })?.spineItems ?? []);
+    const tocList = book.navigation?.toc ?? [];
+    const results: SearchMatch[] = [];
+
+    for (let i = 0; i < spineItems.length; i++) {
+      const section = spineItems[i];
+      if (!section || typeof section.load !== 'function') continue;
+      try {
+        await section.load(book.load.bind(book));
+        const hits = section.find(trimmed) ?? [];
+        const tocMatch = tocList.find(
+          (t) => section.href && (t.href.includes(section.href) || section.href.includes(t.href.split('#')[0])),
+        );
+        const chapterName = tocMatch?.label?.trim() || `Section ${i + 1}`;
+        for (const hit of hits) {
+          results.push({
+            id: `epub-hit-${results.length}-${hit.cfi}`,
+            excerpt: (hit.excerpt || '').replace(/\s+/g, ' ').trim(),
+            cfi: hit.cfi,
+            label: chapterName,
+          });
+          if (results.length >= 40) break;
+        }
+      } catch {
+        // Skip unreadable section
+      } finally {
+        try {
+          section.unload();
+        } catch {
+          // Ignore unload error
+        }
+      }
+      if (results.length >= 40) break;
+    }
+
+    return results;
+  }, []);
+
   return {
     isReady,
     error,
@@ -619,5 +670,6 @@ export function useEpubEngine({
     goToTarget,
     goToPercentage,
     clearSelection,
+    searchBook,
   };
 }
