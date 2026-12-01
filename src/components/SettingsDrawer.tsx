@@ -1,0 +1,170 @@
+import { useState } from 'react';
+import { motion } from 'framer-motion';
+import { Check, FolderX, KeyRound, ShieldCheck, X } from 'lucide-react';
+import type { AppSettings, ReaderTheme } from '../types';
+
+interface SettingsDrawerProps {
+  settings: AppSettings;
+  linkedFolderName: string | null;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onUnlinkFolder: () => Promise<void>;
+  onClose: () => void;
+}
+
+const THEME_OPTIONS: Array<{ id: ReaderTheme; name: string; desc: string; swatch: string }> = [
+  { id: 'paper', name: 'Warm Paper', desc: '#F8F5EE · Daylight editorial print', swatch: '#F8F5EE' },
+  { id: 'sepia', name: 'Soft Sepia', desc: '#EFE6D5 · Muted warm archival tint', swatch: '#EFE6D5' },
+  { id: 'obsidian', name: 'OLED Obsidian', desc: '#0D0D0F · True low-glare night ink', swatch: '#0D0D0F' },
+];
+
+export function SettingsDrawer({
+  settings,
+  linkedFolderName,
+  onUpdateSettings,
+  onUnlinkFolder,
+  onClose,
+}: SettingsDrawerProps) {
+  const [apiKey, setApiKey] = useState(settings.pollinationsApiKey);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const handleSaveKey = async () => {
+    await onUpdateSettings({ pollinationsApiKey: apiKey.trim() });
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="fixed inset-0 bg-black/35 backdrop-blur-[2px]"
+      />
+
+      <motion.aside
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        exit={{ x: '100%' }}
+        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+        className="relative z-10 flex h-full w-full max-w-[400px] flex-col border-l border-paper-hairline bg-paper-bg text-paper-ink shadow-popover"
+      >
+        <div className="flex items-center justify-between border-b border-paper-hairline px-5 py-4 pt-safe">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+              Preferences
+            </p>
+            <h2 className="font-serif text-lg font-medium">FrameRead Settings</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 pb-safe">
+          {/* Paper themes */}
+          <section className="space-y-2.5">
+            <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+              Reading Surface
+            </h3>
+            <div className="space-y-2">
+              {THEME_OPTIONS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => void onUpdateSettings({ theme: t.id })}
+                  className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                    settings.theme === t.id
+                      ? 'border-paper-accent bg-paper-accentSoft/35'
+                      : 'border-paper-hairline bg-paper-surface/40 hover:border-paper-muted/50'
+                  }`}
+                >
+                  <span
+                    style={{ backgroundColor: t.swatch }}
+                    className="h-8 w-8 shrink-0 rounded-full border border-paper-hairline shadow-inner"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-paper-ink">{t.name}</p>
+                    <p className="font-mono text-[10px] text-paper-muted">{t.desc}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Tier 3: Optional BYOK Pollinations Key */}
+          <section className="space-y-2.5 border-t border-paper-hairline pt-5">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
+              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                Tier 3 · Optional Pollinations Key
+              </h3>
+            </div>
+            <p className="text-xs leading-relaxed text-paper-muted">
+              Never required. FrameRead already runs keyless Pollinations with automatic AI Horde and Wikimedia Commons fallbacks. Enter a free personal key from{' '}
+              <span className="font-mono text-paper-ink">gen.pollinations.ai</span> for faster, unwatermarked renders.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="Optional key (stored locally only)"
+                autoComplete="off"
+                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveKey()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3.5 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+              >
+                {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
+                <span>{savedNotice ? 'Saved' : 'Save'}</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Linked Folder */}
+          {linkedFolderName && (
+            <section className="space-y-2.5 border-t border-paper-hairline pt-5">
+              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                Linked Local Folder
+              </h3>
+              <div className="flex items-center justify-between rounded-2xl border border-paper-hairline bg-paper-surface/50 px-3.5 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-paper-ink">{linkedFolderName}</p>
+                  <p className="font-mono text-[10px] text-paper-muted">Read-only IndexedDB handle</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onUnlinkFolder()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-paper-hairline px-3 py-1.5 text-xs text-paper-muted transition hover:border-red-400 hover:text-red-500"
+                >
+                  <FolderX className="h-3.5 w-3.5" />
+                  <span>Unlink</span>
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Offline & Privacy guarantee */}
+          <section className="rounded-2xl border border-paper-hairline bg-paper-surface/40 p-4">
+            <div className="flex items-center gap-2 text-xs font-medium text-paper-ink">
+              <ShieldCheck className="h-4 w-4 text-paper-accent" />
+              <span>Zero-Backend Offline Architecture</span>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-paper-muted">
+              Your EPUBs, PDFs, highlights, saved vocabulary, and pinned Story Board frames remain inside this browser&apos;s IndexedDB storage. Shared files from Android arrive offline via the Service Worker.
+            </p>
+          </section>
+        </div>
+      </motion.aside>
+    </div>
+  );
+}

@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
+import { LibraryView } from './components/LibraryView';
+import { ReaderView } from './components/ReaderView';
+import { SettingsDrawer } from './components/SettingsDrawer';
+import { createStarterBook } from './data/starterBook';
+import {
+  checkLinkedFolderPermission,
+  consumeSharedInbox,
+  ingestSelectedFiles,
+  linkBooksFolderAndSync,
+  registerLaunchQueueConsumer,
+  syncLinkedFolder,
+} from './services/filePipeline';
+import {
+  DEFAULT_SETTINGS,
+  clearLinkedFolder,
+  deleteBook,
+  getSettings,
+  listBooks,
+  saveBookWithBlob,
+  saveSettings,
+  updateBookProgress,
+} from './storage/bookStore';
+import type {
+  AppSettings,
+  BookRecord,
+  FolderPermissionState,
+  ReaderTheme,
+  TypographySettings,
+} from './types';
+
+const THEME_META_COLORS: Record<ReaderTheme, string> = {
+  paper: '#F8F5EE',
+  sepia: '#EFE6D5',
+  obsidian: '#0D0D0F',
+};
+
+const THEME_CYCLE: ReaderTheme[] = ['paper', 'sepia', 'obsidian'];
+
+export function App() {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [books, setBooks] = useState<BookRecord[]>([]);
+  const [activeBook, setActiveBook] = useState<BookRecord | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+
+  const [folderPermission, setFolderPermission] = useState<FolderPermissionState>('unlinked');
+  const [linkedFolderName, setLinkedFolderName] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const showTransientBanner = useCallback((message: string) => {
+    setStatusBanner(message);
+    window.setTimeout(() => {
+      setStatusBanner((curr) => (curr === message ? null : curr));
+    }, 4500);
+  }, []);
+
+  // Apply active theme to <html> and mobile status bar <meta name="theme-color">
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    const meta = document.getElementById('meta-theme-color');
+    if (meta) {
+      meta.setAttribute('content', THEME_META_COLORS[settings.theme]);
+    }
+  }, [settings.theme]);
+
+  const refreshLibrary = useCallback(async () => {
+    const all = await listBooks();
+    setBooks(all);
+    return all;
+  }, []);
+
+  const handleOpenBook = useCallback(async (book: BookRecord) => {
+    const updated = (await updateBookProgress(book.id, { lastOpenedAt: Date.now() })) ?? book;
+    setActiveBook(updated);
+    setBooks((prev) => {
+      const rest = prev.filter((b) => b.id !== updated.id);
+      return [updated, ...rest];
+    });
+  }, []);
+
+  // Boot pipeline: load settings, seed starter noir book once, consume Share Target inbox & launchQueue, check linked folder
+  useEffect(() => {
+    let active = true;
+
+    const boot = async () => {
+      const loadedSettings = await getSettings();
+      if (!active) return;
+      setSettings(loadedSettings);
+
+      let currentBooks = await listBooks();
+      if (!loadedSettings.starterSeeded && currentBooks.length === 0) {
+        const starter = await createStarterBook();
+        await saveBookWithBlob(starter.record, starter.blob);
+        const nextSettings: AppSettings = { ...loadedSettings, starterSeeded: true };
+        await saveSettings(nextSettings);
+        if (active) setSettings(nextSettings);
+        currentBooks = await listBooks();
+      }
+      if (!active) return;
+      setBooks(currentBooks);
+
+      // 1. Consume files dropped by offline Service Worker /share-target
+      const sharedBooks = await consumeSharedInbox();
+      if (sharedBooks.length > 0 && active) {
+        await refreshLibrary();
+        const latestShared = sharedBooks[sharedBooks.length - 1];
+        await handleOpenBook(latestShared);
+        if (window.location.search.includes('shared=')) {
+          window.history.replaceState({}, '', '/');
+        }
+        return;
+      }
+
+      // 2. Check persisted FileSystemDirectoryHandle permission
+      const folderStatus = await checkLinkedFolderPermission();
+      if (!active) return;
+      setFolderPermission(folderStatus.state);
+      setLinkedFolderName(folderStatus.folderName);
+
+      if (folderStatus.state === 'granted') {
+        setSyncing(true);
+        try {
+          const { syncResult } = await syncLinkedFolder(false);
+          if (active && syncResult && syncResult.addedBooks.length > 0) {
+            await refreshLibrary();
+            showTransientBanner(
+              `Synced ${syncResult.addedBooks.length} new ${
+                syncResult.addedBooks.length === 1 ? 'book' : 'books'
+              } from ${folderStatus.folderName}.`,
+            );
+          }
+        } finally {
+          if (active) setSyncing(false);
+        }
+      }
+    };
+
+    void boot();
+
+    // 3. Register OS "Open With" launchQueue consumer (Android Files / Desktop)
+    registerLaunchQueueConsumer((launchedBook) => {
+      void refreshLibrary();
+      void handleOpenBook(launchedBook);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [handleOpenBook, refreshLibrary, showTransientBanner]);
+
+  const handleUpdateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const next: AppSettings = { ...settings, ...patch };
+      setSettings(next);
+      await saveSettings(next);
+    },
+    [settings],
+  );
+
+  const handleUpdateTypography = useCallback(
+    (nextTypography: TypographySettings) => {
+      const next: AppSettings = { ...settings, typography: nextTypography };
+      setSettings(next);
+      void saveSettings(next);
+    },
+    [settings],
+  );
+
+  const handleCycleTheme = useCallback(() => {
+    const idx = THEME_CYCLE.indexOf(settings.theme);
+    const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    void handleUpdateSettings({ theme: nextTheme });
+  }, [handleUpdateSettings, settings.theme]);
+
+  const handleLinkFolder = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const { folderName, syncResult } = await linkBooksFolderAndSync();
+      setLinkedFolderName(folderName);
+      setFolderPermission('granted');
+      await refreshLibrary();
+      if (syncResult.addedBooks.length > 0) {
+        showTransientBanner(
+          `Linked "${folderName}" · added ${syncResult.addedBooks.length} new ${
+            syncResult.addedBooks.length === 1 ? 'book' : 'books'
+          }.`,
+        );
+      } else {
+        showTransientBanner(
+          `Linked "${folderName}" · scanned ${syncResult.scannedFiles} file(s), library up to date.`,
+        );
+      }
+    } catch (err) {
+      if ((err as DOMException)?.name === 'AbortError') return;
+      showTransientBanner(err instanceof Error ? err.message : 'Could not link folder.');
+    } finally {
+      setSyncing(false);
+    }
+  }, [refreshLibrary, showTransientBanner]);
+
+  const handleSyncFolder = useCallback(
+    async (requestPermission: boolean) => {
+      setSyncing(true);
+      try {
+        const { permissionState, syncResult } = await syncLinkedFolder(requestPermission);
+        setFolderPermission(permissionState);
+        if (syncResult) {
+          await refreshLibrary();
+          showTransientBanner(
+            syncResult.addedBooks.length > 0
+              ? `Added ${syncResult.addedBooks.length} new ${
+                  syncResult.addedBooks.length === 1 ? 'book' : 'books'
+                } (${syncResult.skippedDuplicates} already on shelf).`
+              : `Folder scanned (${syncResult.scannedFiles} file(s)) · no new books.`,
+          );
+        }
+      } catch (err) {
+        showTransientBanner(err instanceof Error ? err.message : 'Folder sync failed.');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [refreshLibrary, showTransientBanner],
+  );
+
+  const handleUnlinkFolder = useCallback(async () => {
+    await clearLinkedFolder();
+    setLinkedFolderName(null);
+    setFolderPermission('unlinked');
+    showTransientBanner('Unlinked local books folder.');
+  }, [showTransientBanner]);
+
+  const handleImportFiles = useCallback(
+    async (files: FileList) => {
+      setSyncing(true);
+      try {
+        const result = await ingestSelectedFiles(files);
+        await refreshLibrary();
+        if (result.addedBooks.length === 1) {
+          await handleOpenBook(result.addedBooks[0]);
+        } else if (result.addedBooks.length > 1) {
+          showTransientBanner(`Imported ${result.addedBooks.length} books to your offline library.`);
+        } else if (result.skippedDuplicates > 0) {
+          showTransientBanner('Selected book(s) are already in your library.');
+        } else {
+          showTransientBanner('Please choose valid .epub or .pdf files.');
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [handleOpenBook, refreshLibrary, showTransientBanner],
+  );
+
+  const handleDeleteBook = useCallback(async (bookId: string) => {
+    await deleteBook(bookId);
+    setBooks((prev) => prev.filter((b) => b.id !== bookId));
+    setActiveBook((curr) => (curr?.id === bookId ? null : curr));
+  }, []);
+
+  const handleBookUpdated = useCallback((updated: BookRecord) => {
+    setBooks((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+  }, []);
+
+  return (
+    <div className="paper-grain min-h-screen bg-paper-bg text-paper-ink">
+      {activeBook ? (
+        <ReaderView
+          book={activeBook}
+          theme={settings.theme}
+          typography={settings.typography}
+          pollinationsApiKey={settings.pollinationsApiKey}
+          onThemeChange={(theme) => void handleUpdateSettings({ theme })}
+          onTypographyChange={handleUpdateTypography}
+          onBookUpdated={handleBookUpdated}
+          onBack={() => {
+            setActiveBook(null);
+            void refreshLibrary();
+          }}
+        />
+      ) : (
+        <LibraryView
+          books={books}
+          theme={settings.theme}
+          folderPermission={folderPermission}
+          linkedFolderName={linkedFolderName}
+          syncing={syncing}
+          statusBanner={statusBanner}
+          onOpenBook={(b) => void handleOpenBook(b)}
+          onDeleteBook={handleDeleteBook}
+          onLinkFolder={handleLinkFolder}
+          onSyncFolder={handleSyncFolder}
+          onImportFiles={handleImportFiles}
+          onCycleTheme={handleCycleTheme}
+          onOpenSettings={() => setShowSettings(true)}
+        />
+      )}
+
+      <AnimatePresence>
+        {showSettings && (
+          <SettingsDrawer
+            settings={settings}
+            linkedFolderName={linkedFolderName}
+            onUpdateSettings={handleUpdateSettings}
+            onUnlinkFolder={handleUnlinkFolder}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default App;

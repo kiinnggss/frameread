@@ -1,0 +1,190 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='paper'] {
+  --fr-bg: #f8f5ee;
+  --fr-surface: #f1ece1;
+  --fr-elevated: rgba(248, 245, 238, 0.92);
+  --fr-ink: #1a1917;
+  --fr-muted: #6e6a63;
+  --fr-hairline: #e6e0d4;
+  --fr-accent: #5b3df5;
+  --fr-accent-soft: rgba(91, 61, 245, 0.16);
+  --fr-grain-opacity: 0.032;
+  color-scheme: light;
+}
+
+[data-theme='obsidian'] {
+  --fr-bg: #0d0d0f;
+  --fr-surface: #18181c;
+  --fr-elevated: rgba(24, 24, 28, 0.94);
+  --fr-ink: #eae8e3;
+  --fr-muted: #93908a;
+  --fr-hairline: #27272d;
+  --fr-accent: #8b74ff;
+  --fr-accent-soft: rgba(139, 116, 255, 0.24);
+  --fr-grain-opacity: 0.014;
+  color-scheme: dark;
+}
+
+[data-theme='sepia'] {
+  --fr-bg: #efe6d5;
+  --fr-surface: #e6dbc5;
+  --fr-elevated: rgba(239, 230, 213, 0.94);
+  --fr-ink: #2c241b;
+  --fr-muted: #6e5f4f;
+  --fr-hairline: #ddd0ba;
+  --fr-accent: #5b3df5;
+  --fr-accent-soft: rgba(91, 61, 245, 0.16);
+  --fr-grain-opacity: 0.036;
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--fr-bg);
+  color: var(--fr-ink);
+  transition: background-color 220ms ease, color 220ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Subtle editorial paper grain overlay */
+.paper-grain::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: var(--fr-grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+.glass-surface {
+  background-color: var(--fr-elevated);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+::selection {
+  background-color: var(--fr-accent-soft);
+}
+
+/* Editorial thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--fr-hairline);
+  border-radius: 999px;
+}
+
+/* PDF.js TextLayer precision alignment */
+.fr-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fr-pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.fr-pdf-text-layer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.fr-pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+
+.fr-pdf-text-layer .endOfContent.active {
+  top: 0;
+}
+
+.fr-pdf-text-layer ::selection {
+  background: var(--fr-accent-soft);
+  color: transparent;
+}
+
+/* Range input editorial styling */
+input[type='range'].fr-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].fr-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--fr-hairline);
+  border-radius: 999px;
+}
+
+input[type='range'].fr-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--fr-accent);
+  border: 2px solid var(--fr-bg);
+  margin-top: -6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 120ms ease;
+}
+
+input[type='range'].fr-slider::-webkit-slider-thumb:active {
+  transform: scale(1.18);
+}
+
+input[type='range'].fr-slider::-moz-range-track {
+  height: 2px;
+  background: var(--fr-hairline);
+  border-radius: 999px;
+}
+
+input[type='range'].fr-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--fr-accent);
+  border: 2px solid var(--fr-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+/* Safe area bottom padding for Android/iOS gesture bar */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
