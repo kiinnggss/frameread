@@ -1,0 +1,150 @@
+import { motion } from 'framer-motion';
+import { Minus, Plus } from 'lucide-react';
+import type { ReaderTheme, TypographySettings } from '../types';
+
+interface TypographyPillProps {
+  theme: ReaderTheme;
+  typography: TypographySettings;
+  isPdf: boolean;
+  onThemeChange: (theme: ReaderTheme) => void;
+  onTypographyChange: (next: TypographySettings) => void;
+}
+
+const THEMES: Array<{ id: ReaderTheme; label: string; swatch: string; ink: string }> = [
+  { id: 'paper', label: 'Paper', swatch: '#F8F5EE', ink: '#1A1917' },
+  { id: 'sepia', label: 'Sepia', swatch: '#EFE6D5', ink: '#2C241B' },
+  { id: 'obsidian', label: 'Obsidian', swatch: '#0D0D0F', ink: '#EAE8E3' },
+];
+
+export function TypographyPill({
+  theme,
+  typography,
+  isPdf,
+  onThemeChange,
+  onTypographyChange,
+}: TypographyPillProps) {
+  const update = (patch: Partial<TypographySettings>) => {
+    onTypographyChange({ ...typography, ...patch });
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -10, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -8, scale: 0.97 }}
+      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      onClick={(e) => e.stopPropagation()}
+      className="glass-surface absolute right-3 top-14 z-40 w-[308px] max-w-[calc(100vw-24px)] rounded-2xl border border-paper-hairline p-4 shadow-popover"
+    >
+      {/* Theme switcher */}
+      <div className="grid grid-cols-3 gap-2">
+        {THEMES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onThemeChange(item.id)}
+            style={{ backgroundColor: item.swatch, color: item.ink }}
+            className={`flex flex-col items-center justify-center rounded-xl border py-2.5 text-xs font-medium transition ${
+              theme === item.id
+                ? 'border-paper-accent ring-2 ring-paper-accentSoft'
+                : 'border-paper-hairline opacity-85 hover:opacity-100'
+            }`}
+          >
+            <span className="font-serif text-base leading-none">Aa</span>
+            <span className="mt-1 font-sans text-[10px] tracking-wide">{item.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {!isPdf && (
+        <div className="mt-4 space-y-3.5 border-t border-paper-hairline pt-3.5">
+          {/* Font family toggle */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
+            <button
+              type="button"
+              onClick={() => update({ fontFamily: 'serif' })}
+              className={`rounded-lg py-1.5 font-serif text-sm transition ${
+                typography.fontFamily === 'serif'
+                  ? 'bg-paper-bg text-paper-ink shadow-sm'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
+            >
+              Newsreader
+            </button>
+            <button
+              type="button"
+              onClick={() => update({ fontFamily: 'sans' })}
+              className={`rounded-lg py-1.5 font-sans text-xs font-medium transition ${
+                typography.fontFamily === 'sans'
+                  ? 'bg-paper-bg text-paper-ink shadow-sm'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
+            >
+              Jakarta Sans
+            </button>
+          </div>
+
+          {/* Font size 16px - 24px */}
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Size</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => update({ fontSize: Math.max(16, typography.fontSize - 1) })}
+                disabled={typography.fontSize <= 16}
+                aria-label="Decrease font size"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="w-10 text-center font-mono text-xs">{typography.fontSize}px</span>
+              <button
+                type="button"
+                onClick={() => update({ fontSize: Math.min(24, typography.fontSize + 1) })}
+                disabled={typography.fontSize >= 24}
+                aria-label="Increase font size"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Line height 1.5 - 2.0 */}
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Leading</span>
+              <span className="font-mono text-[11px] text-paper-ink">{typography.lineHeight.toFixed(2)}</span>
+            </div>
+            <input
+              type="range"
+              min={1.5}
+              max={2.0}
+              step={0.05}
+              value={typography.lineHeight}
+              onChange={(e) => update({ lineHeight: Number(e.target.value) })}
+              className="fr-slider w-full"
+            />
+          </div>
+
+          {/* Column width 62ch - 75ch */}
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Measure</span>
+              <span className="font-mono text-[11px] text-paper-ink">{typography.columnWidth}ch</span>
+            </div>
+            <input
+              type="range"
+              min={62}
+              max={75}
+              step={1}
+              value={typography.columnWidth}
+              onChange={(e) => update({ columnWidth: Number(e.target.value) })}
+              className="fr-slider w-full"
+            />
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+}

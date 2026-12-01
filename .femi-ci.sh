@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ -f package-lock.json ]; then
+  npm ci --no-audit --no-fund
+else
+  npm install --no-audit --no-fund
+fi
+
+echo "::group::TypeScript (app + service worker)"
+npx tsc --noEmit
+npx tsc -p tsconfig.sw.json --noEmit
+echo "::endgroup::"
+
+echo "::group::Production build"
+npm run build
+echo "::endgroup::"
+
+echo "::group::Verify PWA manifest, service worker, and bundle"
+node -e '
+const fs = require("fs");
+const path = require("path");
+
+const distDir = path.resolve("dist");
+const manifestPath = path.join(distDir, "manifest.webmanifest");
+const swPath = path.join(distDir, "sw.js");
+const indexPath = path.join(distDir, "index.html");
+
+for (const p of [manifestPath, swPath, indexPath]) {
+  if (!fs.existsSync(p)) {
+    throw new Error(`Missing expected build output: ${p}`);
+  }
+}
+
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+if (!manifest.share_target || manifest.share_target.action !== "/share-target" || manifest.share_target.method !== "POST") {
+  throw new Error("manifest.webmanifest missing POST /share-target registration");
+}
+if (!Array.isArray(manifest.file_handlers) || manifest.file_handlers.length === 0) {
+  throw new Error("manifest.webmanifest missing file_handlers registration");
+}
+const accept = manifest.file_handlers[0].accept || {};
+if (!accept["application/epub+zip"] || !accept["application/pdf"]) {
+  throw new Error("file_handlers missing .epub or .pdf MIME mappings");
+}
+
+for (const icon of manifest.icons || []) {
+  const iconFile = path.join(distDir, icon.src.replace(/^\//, ""));
+  if (!fs.existsSync(iconFile)) {
+    throw new Error(`Manifest icon missing from dist: ${icon.src}`);
+  }
+}
+
+const swContent = fs.readFileSync(swPath, "utf8");
+if (!swContent.includes("/share-target") || !swContent.includes("sharedInbox")) {
+  throw new Error("Generated sw.js missing offline /share-target IndexedDB handler");
+}
+
+const html = fs.readFileSync(indexPath, "utf8");
+if (!html.includes("manifest.webmanifest")) {
+  throw new Error("dist/index.html missing manifest.webmanifest link");
+}
+if (!html.includes("viewport-fit=cover")) {
+  throw new Error("dist/index.html missing mobile viewport-fit=cover");
+}
+
+console.log("PWA manifest, custom Service Worker, icons, and HTML viewport checks passed.");
+'
+echo "::endgroup::"
+
+echo "::group::Preview server + mobile viewport E2E check"
+npx vite preview --host 127.0.0.1 --port 4173 --strictPort >/tmp/frameread-preview.log 2>&1 &
+PREVIEW_PID=$!
+CHROME_PID=""
+cleanup() {
+  [ -n "$CHROME_PID" ] && kill "$CHROME_PID" 2>/dev/null || true
+  kill "$PREVIEW_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+for _ in $(seq 1 25); do
+  if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.4
+done
+
+curl -fsS http://127.0.0.1:4173/ >/dev/null
+curl -fsS http://127.0.0.1:4173/manifest.webmanifest | grep -q '"/share-target"'
+curl -fsS http://127.0.0.1:4173/sw.js | grep -q 'sharedInbox'
+
+if command -v google-chrome >/dev/null 2>&1; then
+  CHROME_PROFILE="$(mktemp -d /tmp/frameread-chrome.XXXXXX)"
+  google-chrome \
+    --headless=new \
+    --disable-gpu \
+    --no-sandbox \
+    --disable-dev-shm-usage \
+    --remote-debugging-port=9229 \
+    --user-data-dir="$CHROME_PROFILE" \
+    --window-size=390,844 \
+    about:blank >/tmp/frameread-chrome.log 2>&1 &
+  CHROME_PID=$!
+
+  for _ in $(seq 1 30); do
+    if curl -fsS http://127.0.0.1:9229/json/list >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.3
+  done
+
+  node --input-type=module -e '
+    const targets = await (await fetch("http://127.0.0.1:9229/json/list")).json();
+    const page = targets.find((t) => t.type === "page");
+    if (!page?.webSocketDebuggerUrl) throw new Error("No Chrome page target found");
+
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+    let seq = 0;
+    const pending = new Map();
+    const errors = [];
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method === "Runtime.exceptionThrown") {
+        errors.push(`Exception: ${msg.params?.exceptionDetails?.text || ""} ${msg.params?.exceptionDetails?.exception?.description || ""}`);
+      } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+        const text = (msg.params.args || []).map((a) => a.value || a.description || "").join(" ");
+        errors.push(`Console error: ${text}`);
+      }
+    };
+
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+    const evalJs = async (expression) => {
+      const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || "Eval exception");
+      return res.result?.value;
+    };
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+
+    await send("Page.navigate", { url: "http://127.0.0.1:4173/" });
+
+    // Wait up to 8s for starter book to seed into IndexedDB and render
+    let libraryState = null;
+    for (let i = 0; i < 32; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      libraryState = await evalJs(`(() => ({
+        text: document.body.innerText || "",
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        theme: document.documentElement.getAttribute("data-theme")
+      }))()`);
+      if (libraryState.text.includes("The Hound of the Baskervilles")) break;
+    }
+
+    console.log("Mobile 390x844 library state:", {
+      theme: libraryState.theme,
+      scrollWidth: libraryState.scrollWidth,
+      innerWidth: libraryState.innerWidth,
+      hasStarter: libraryState.text.includes("The Hound of the Baskervilles"),
+    });
+
+    if (!libraryState.text.includes("FrameRead")) {
+      throw new Error("FrameRead masthead did not render. Body: " + libraryState.text.slice(0, 400));
+    }
+    if (!libraryState.text.includes("The Hound of the Baskervilles")) {
+      throw new Error("Starter book did not seed/render. Errors: " + JSON.stringify(errors));
+    }
+    if (libraryState.scrollWidth > libraryState.innerWidth + 1) {
+      throw new Error(`Mobile horizontal overflow detected: scrollWidth=${libraryState.scrollWidth} > innerWidth=${libraryState.innerWidth}`);
+    }
+
+    // Open starter EPUB and verify epubjs iframe renders Chapter I
+    await evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Open Edition") || b.textContent?.includes("Resume Reading"));
+      if (!btn) throw new Error("Open Edition button not found");
+      btn.click();
+    })()`);
+
+    let readerState = null;
+    for (let i = 0; i < 32; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      readerState = await evalJs(`(() => {
+        const iframe = document.querySelector("iframe");
+        const iframeText = iframe?.contentDocument?.body?.innerText || "";
+        return {
+          hasIframe: Boolean(iframe),
+          iframeHasChapter: iframeText.includes("Sherlock Holmes"),
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      })()`);
+      if (readerState.iframeHasChapter) break;
+    }
+
+    console.log("Mobile 390x844 EPUB reader state:", readerState);
+    if (!readerState.hasIframe || !readerState.iframeHasChapter) {
+      throw new Error("EPUB engine did not render Chapter I inside iframe. Errors: " + JSON.stringify(errors));
+    }
+    if (readerState.scrollWidth > readerState.innerWidth + 1) {
+      throw new Error(`Reader mobile overflow: scrollWidth=${readerState.scrollWidth} > innerWidth=${readerState.innerWidth}`);
+    }
+    if (errors.length > 0) {
+      throw new Error("Runtime/console errors encountered: " + JSON.stringify(errors));
+    }
+
+    ws.close();
+    console.log("Headless Chrome 390x844 mobile E2E check PASSED.");
+  '
+fi
+echo "::endgroup::"

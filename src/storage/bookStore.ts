@@ -1,0 +1,337 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type {
+  AppSettings,
+  BookFileRecord,
+  BookRecord,
+  DictionaryEntry,
+  HighlightRecord,
+  LinkedFolderRecord,
+  PinnedSceneRecord,
+  SavedWordRecord,
+  SharedFileInboxItem,
+} from '../types';
+
+export const DB_NAME = 'frameread-db';
+export const DB_VERSION = 1;
+
+interface StoredSettingsRecord extends AppSettings {
+  id: 'app-settings';
+}
+
+interface FrameReadDB extends DBSchema {
+  books: {
+    key: string;
+    value: BookRecord;
+    indexes: {
+      'by-signature': string;
+      'by-lastOpenedAt': number;
+    };
+  };
+  bookFiles: {
+    key: string;
+    value: BookFileRecord;
+  };
+  highlights: {
+    key: string;
+    value: HighlightRecord;
+    indexes: {
+      'by-bookId': string;
+    };
+  };
+  savedWords: {
+    key: string;
+    value: SavedWordRecord;
+    indexes: {
+      'by-bookId': string;
+    };
+  };
+  pinnedScenes: {
+    key: string;
+    value: PinnedSceneRecord;
+    indexes: {
+      'by-bookId': string;
+    };
+  };
+  dictionaryCache: {
+    key: string;
+    value: DictionaryEntry;
+  };
+  handles: {
+    key: string;
+    value: LinkedFolderRecord;
+  };
+  sharedInbox: {
+    key: string;
+    value: SharedFileInboxItem;
+  };
+  settings: {
+    key: string;
+    value: StoredSettingsRecord;
+  };
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'paper',
+  typography: {
+    fontFamily: 'serif',
+    fontSize: 19,
+    lineHeight: 1.72,
+    columnWidth: 68,
+  },
+  pollinationsApiKey: '',
+  starterSeeded: false,
+};
+
+let dbPromise: Promise<IDBPDatabase<FrameReadDB>> | null = null;
+
+export function getDb(): Promise<IDBPDatabase<FrameReadDB>> {
+  if (!dbPromise) {
+    dbPromise = openDB<FrameReadDB>(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains('books')) {
+          const books = db.createObjectStore('books', { keyPath: 'id' });
+          books.createIndex('by-signature', 'signature', { unique: false });
+          books.createIndex('by-lastOpenedAt', 'lastOpenedAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('bookFiles')) {
+          db.createObjectStore('bookFiles', { keyPath: 'bookId' });
+        }
+        if (!db.objectStoreNames.contains('highlights')) {
+          const highlights = db.createObjectStore('highlights', { keyPath: 'id' });
+          highlights.createIndex('by-bookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('savedWords')) {
+          const words = db.createObjectStore('savedWords', { keyPath: 'id' });
+          words.createIndex('by-bookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('pinnedScenes')) {
+          const scenes = db.createObjectStore('pinnedScenes', { keyPath: 'id' });
+          scenes.createIndex('by-bookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('dictionaryCache')) {
+          db.createObjectStore('dictionaryCache', { keyPath: 'lookupWord' });
+        }
+        if (!db.objectStoreNames.contains('handles')) {
+          db.createObjectStore('handles', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('sharedInbox')) {
+          db.createObjectStore('sharedInbox', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('settings')) {
+          db.createObjectStore('settings', { keyPath: 'id' });
+        }
+      },
+    });
+  }
+  return dbPromise;
+}
+
+// ---- Books ----
+
+export async function listBooks(): Promise<BookRecord[]> {
+  const db = await getDb();
+  const books = await db.getAll('books');
+  return books.sort((a, b) => {
+    const aTime = a.lastOpenedAt ?? a.addedAt;
+    const bTime = b.lastOpenedAt ?? b.addedAt;
+    return bTime - aTime;
+  });
+}
+
+export async function getBook(bookId: string): Promise<BookRecord | undefined> {
+  const db = await getDb();
+  return db.get('books', bookId);
+}
+
+export async function findBookBySignature(signature: string): Promise<BookRecord | undefined> {
+  const db = await getDb();
+  return db.getFromIndex('books', 'by-signature', signature);
+}
+
+export async function saveBookWithBlob(book: BookRecord, blob: Blob): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['books', 'bookFiles'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('books').put(book),
+    tx.objectStore('bookFiles').put({ bookId: book.id, blob }),
+    tx.done,
+  ]);
+}
+
+export async function getBookBlob(bookId: string): Promise<Blob | null> {
+  const db = await getDb();
+  const record = await db.get('bookFiles', bookId);
+  return record?.blob ?? null;
+}
+
+export async function updateBookProgress(
+  bookId: string,
+  patch: Partial<Pick<BookRecord, 'cfi' | 'pageNumber' | 'totalPages' | 'percentage' | 'lastOpenedAt'>>,
+): Promise<BookRecord | null> {
+  const db = await getDb();
+  const existing = await db.get('books', bookId);
+  if (!existing) return null;
+  const updated: BookRecord = {
+    ...existing,
+    ...patch,
+    lastOpenedAt: patch.lastOpenedAt ?? Date.now(),
+  };
+  await db.put('books', updated);
+  return updated;
+}
+
+export async function deleteBook(bookId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['books', 'bookFiles', 'highlights', 'savedWords', 'pinnedScenes'], 'readwrite');
+  await tx.objectStore('books').delete(bookId);
+  await tx.objectStore('bookFiles').delete(bookId);
+
+  for (const storeName of ['highlights', 'savedWords', 'pinnedScenes'] as const) {
+    const idx = tx.objectStore(storeName).index('by-bookId');
+    let cursor = await idx.openCursor(bookId);
+    while (cursor) {
+      await cursor.delete();
+      cursor = await cursor.continue();
+    }
+  }
+  await tx.done;
+}
+
+// ---- Highlights ----
+
+export async function listHighlights(bookId: string): Promise<HighlightRecord[]> {
+  const db = await getDb();
+  const items = await db.getAllFromIndex('highlights', 'by-bookId', bookId);
+  return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveHighlight(highlight: HighlightRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('highlights', highlight);
+}
+
+export async function deleteHighlight(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('highlights', id);
+}
+
+// ---- Saved Words (Glossary) ----
+
+export async function listSavedWords(bookId: string): Promise<SavedWordRecord[]> {
+  const db = await getDb();
+  const items = await db.getAllFromIndex('savedWords', 'by-bookId', bookId);
+  return items.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export async function saveWord(record: SavedWordRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('savedWords', record);
+}
+
+export async function deleteSavedWord(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('savedWords', id);
+}
+
+// ---- Pinned Scenes (Story Board) ----
+
+export async function listPinnedScenes(bookId: string): Promise<PinnedSceneRecord[]> {
+  const db = await getDb();
+  const items = await db.getAllFromIndex('pinnedScenes', 'by-bookId', bookId);
+  return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function savePinnedScene(scene: PinnedSceneRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('pinnedScenes', scene);
+}
+
+export async function deletePinnedScene(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('pinnedScenes', id);
+}
+
+// ---- Dictionary Cache ----
+
+export async function getCachedDictionaryEntry(lookupWord: string): Promise<DictionaryEntry | undefined> {
+  const db = await getDb();
+  return db.get('dictionaryCache', lookupWord.toLowerCase());
+}
+
+export async function putCachedDictionaryEntry(entry: DictionaryEntry): Promise<void> {
+  const db = await getDb();
+  await db.put('dictionaryCache', {
+    ...entry,
+    lookupWord: entry.lookupWord.toLowerCase(),
+  });
+}
+
+// ---- Linked Folder Handle ----
+
+export async function getLinkedFolder(): Promise<LinkedFolderRecord | undefined> {
+  const db = await getDb();
+  return db.get('handles', 'linked-books-folder');
+}
+
+export async function saveLinkedFolder(handle: FileSystemDirectoryHandle): Promise<LinkedFolderRecord> {
+  const db = await getDb();
+  const record: LinkedFolderRecord = {
+    id: 'linked-books-folder',
+    name: handle.name || 'Books Folder',
+    handle,
+    linkedAt: Date.now(),
+    lastSyncedAt: Date.now(),
+  };
+  await db.put('handles', record);
+  return record;
+}
+
+export async function touchLinkedFolderSync(): Promise<void> {
+  const db = await getDb();
+  const existing = await db.get('handles', 'linked-books-folder');
+  if (!existing) return;
+  await db.put('handles', { ...existing, lastSyncedAt: Date.now() });
+}
+
+export async function clearLinkedFolder(): Promise<void> {
+  const db = await getDb();
+  await db.delete('handles', 'linked-books-folder');
+}
+
+// ---- Shared Inbox (from Service Worker /share-target) ----
+
+export async function listSharedInbox(): Promise<SharedFileInboxItem[]> {
+  const db = await getDb();
+  const items = await db.getAll('sharedInbox');
+  return items.sort((a, b) => a.receivedAt - b.receivedAt);
+}
+
+export async function removeSharedInboxItem(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('sharedInbox', id);
+}
+
+// ---- Settings ----
+
+export async function getSettings(): Promise<AppSettings> {
+  const db = await getDb();
+  const saved = await db.get('settings', 'app-settings');
+  if (!saved) return { ...DEFAULT_SETTINGS, typography: { ...DEFAULT_SETTINGS.typography } };
+  return {
+    theme: saved.theme ?? DEFAULT_SETTINGS.theme,
+    typography: {
+      ...DEFAULT_SETTINGS.typography,
+      ...(saved.typography ?? {}),
+    },
+    pollinationsApiKey: saved.pollinationsApiKey ?? '',
+    starterSeeded: saved.starterSeeded ?? false,
+  };
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  const db = await getDb();
+  await db.put('settings', {
+    id: 'app-settings',
+    ...settings,
+  });
+}

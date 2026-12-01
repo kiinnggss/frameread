@@ -1,0 +1,738 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowLeft,
+  BookMarked,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  Loader2,
+  Type,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { useEpubEngine, type EpubLocationState } from '../engines/epubEngine';
+import { usePdfEngine } from '../engines/pdfEngine';
+import {
+  deleteHighlight,
+  deletePinnedScene,
+  deleteSavedWord,
+  getBookBlob,
+  listHighlights,
+  listPinnedScenes,
+  listSavedWords,
+  saveHighlight,
+  savePinnedScene,
+  saveWord,
+  updateBookProgress,
+} from '../storage/bookStore';
+import type {
+  BookRecord,
+  DictionaryEntry,
+  HighlightRecord,
+  PinnedSceneRecord,
+  ReaderTheme,
+  SavedWordRecord,
+  SelectionContext,
+  TocItem,
+  TypographySettings,
+} from '../types';
+import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
+import { DictionaryPopover } from './DictionaryPopover';
+import { SelectionPill } from './SelectionPill';
+import { TypographyPill } from './TypographyPill';
+import { VisualizeSceneSheet } from './VisualizeSceneSheet';
+
+interface ReaderViewProps {
+  book: BookRecord;
+  theme: ReaderTheme;
+  typography: TypographySettings;
+  pollinationsApiKey: string;
+  onThemeChange: (theme: ReaderTheme) => void;
+  onTypographyChange: (next: TypographySettings) => void;
+  onBookUpdated: (book: BookRecord) => void;
+  onBack: () => void;
+}
+
+export function ReaderView({
+  book,
+  theme,
+  typography,
+  pollinationsApiKey,
+  onThemeChange,
+  onTypographyChange,
+  onBookUpdated,
+  onBack,
+}: ReaderViewProps) {
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const [showTypography, setShowTypography] = useState(false);
+  const [showToc, setShowToc] = useState(false);
+  const [companionTab, setCompanionTab] = useState<CompanionTab | null>(null);
+
+  const [selection, setSelection] = useState<SelectionContext | null>(null);
+  const [visualizeExcerpt, setVisualizeExcerpt] = useState<string | null>(null);
+
+  const [savedWords, setSavedWords] = useState<SavedWordRecord[]>([]);
+  const [pinnedScenes, setPinnedScenes] = useState<PinnedSceneRecord[]>([]);
+  const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
+
+  // Location & scrubber state
+  const [percentage, setPercentage] = useState(book.percentage);
+  const [chapterLabel, setChapterLabel] = useState('');
+  const [pdfZoom, setPdfZoom] = useState(1);
+
+  const epubContainerRef = useRef<HTMLDivElement | null>(null);
+  const pdfHostRef = useRef<HTMLDivElement | null>(null);
+  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfTextLayerRef = useRef<HTMLDivElement | null>(null);
+  const lastScrollYRef = useRef(0);
+  const pdfTouchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  // Load book binary + companion records from IndexedDB
+  useEffect(() => {
+    let active = true;
+    setBlob(null);
+    setLoadError(null);
+    setSelection(null);
+
+    Promise.all([
+      getBookBlob(book.id),
+      listSavedWords(book.id),
+      listPinnedScenes(book.id),
+      listHighlights(book.id),
+    ])
+      .then(([fileBlob, words, scenes, hls]) => {
+        if (!active) return;
+        if (!fileBlob) {
+          setLoadError('Book binary could not be found in offline storage.');
+          return;
+        }
+        setBlob(fileBlob);
+        setSavedWords(words);
+        setPinnedScenes(scenes);
+        setHighlights(hls);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Failed to open book.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [book.id]);
+
+  const handleToggleChrome = useCallback(() => {
+    setShowTypography(false);
+    setChromeVisible((prev) => !prev);
+  }, []);
+
+  const handleEpubLocation = useCallback(
+    (loc: EpubLocationState) => {
+      setPercentage(loc.percentage);
+      if (loc.chapterLabel) setChapterLabel(loc.chapterLabel);
+      void updateBookProgress(book.id, {
+        cfi: loc.cfi,
+        percentage: loc.percentage,
+        lastOpenedAt: Date.now(),
+      }).then((updated) => {
+        if (updated) onBookUpdated(updated);
+      });
+    },
+    [book.id, onBookUpdated],
+  );
+
+  const handlePdfPageChange = useCallback(
+    (page: number, total: number) => {
+      const pct = total > 0 ? Math.round((page / total) * 100) : 0;
+      setPercentage(pct);
+      setChapterLabel(`Page ${page} / ${total}`);
+      void updateBookProgress(book.id, {
+        pageNumber: page,
+        totalPages: total,
+        percentage: pct,
+        lastOpenedAt: Date.now(),
+      }).then((updated) => {
+        if (updated) onBookUpdated(updated);
+      });
+    },
+    [book.id, onBookUpdated],
+  );
+
+  const handleSelection = useCallback((sel: SelectionContext | null) => {
+    setSelection(sel);
+    if (sel) {
+      setShowTypography(false);
+    }
+  }, []);
+
+  const epub = useEpubEngine({
+    containerRef: epubContainerRef,
+    blob: book.format === 'epub' ? blob : null,
+    initialCfi: book.cfi,
+    theme,
+    typography,
+    highlights,
+    onLocationChange: handleEpubLocation,
+    onSelect: handleSelection,
+    onCenterTap: handleToggleChrome,
+  });
+
+  const pdf = usePdfEngine({
+    canvasRef: pdfCanvasRef,
+    textLayerRef: pdfTextLayerRef,
+    pageHostRef: pdfHostRef,
+    blob: book.format === 'pdf' ? blob : null,
+    initialPage: book.pageNumber,
+    zoom: pdfZoom,
+    onPageChange: handlePdfPageChange,
+    onSelect: handleSelection,
+  });
+
+  // Keyboard navigation on desktop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'Escape') {
+        setSelection(null);
+        setShowTypography(false);
+        setShowToc(false);
+        setVisualizeExcerpt(null);
+        setCompanionTab(null);
+      } else if (e.key === 'ArrowRight' && !visualizeExcerpt && !companionTab) {
+        if (book.format === 'epub') epub.nextPage();
+        else pdf.nextPage();
+      } else if (e.key === 'ArrowLeft' && !visualizeExcerpt && !companionTab) {
+        if (book.format === 'epub') epub.prevPage();
+        else pdf.prevPage();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [book.format, epub, pdf, visualizeExcerpt, companionTab]);
+
+  // Companion CRUD handlers
+  const isWordSaved = useCallback(
+    (word: string) => savedWords.some((w) => w.word.toLowerCase() === word.toLowerCase()),
+    [savedWords],
+  );
+
+  const handleSaveWord = useCallback(
+    async (entry: DictionaryEntry, sentence: string) => {
+      const topSense = entry.senses[0];
+      if (!topSense) return;
+      const record: SavedWordRecord = {
+        id: `word-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        bookId: book.id,
+        bookTitle: book.title,
+        word: entry.word,
+        phonetic: entry.phonetic,
+        partOfSpeech: topSense.partOfSpeech,
+        definition: topSense.definition,
+        example: topSense.example ?? null,
+        sentence,
+        savedAt: Date.now(),
+      };
+      await saveWord(record);
+      setSavedWords((prev) => [record, ...prev]);
+    },
+    [book.id, book.title],
+  );
+
+  const handleDeleteWord = useCallback(async (id: string) => {
+    await deleteSavedWord(id);
+    setSavedWords((prev) => prev.filter((w) => w.id !== id));
+  }, []);
+
+  const handlePinScene = useCallback(async (scene: PinnedSceneRecord) => {
+    await savePinnedScene(scene);
+    setPinnedScenes((prev) => [scene, ...prev]);
+  }, []);
+
+  const handleDeleteScene = useCallback(async (id: string) => {
+    await deletePinnedScene(id);
+    setPinnedScenes((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const handleHighlightSelection = useCallback(async () => {
+    if (!selection) return;
+    const record: HighlightRecord = {
+      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      bookId: book.id,
+      quote: selection.text,
+      format: book.format,
+      cfiRange: selection.cfiRange,
+      pageNumber: selection.pageNumber,
+      rects: selection.pdfRects,
+      color: 'violet',
+      createdAt: Date.now(),
+    };
+    await saveHighlight(record);
+    setHighlights((prev) => [record, ...prev]);
+    setSelection(null);
+    if (book.format === 'epub') epub.clearSelection();
+    else pdf.clearSelection();
+  }, [book.id, book.format, epub, pdf, selection]);
+
+  const handleDeleteHighlight = useCallback(async (id: string) => {
+    await deleteHighlight(id);
+    setHighlights((prev) => prev.filter((h) => h.id !== id));
+  }, []);
+
+  const handleJumpToHighlight = useCallback(
+    (hl: HighlightRecord) => {
+      if (book.format === 'epub' && hl.cfiRange) {
+        epub.goToTarget(hl.cfiRange);
+      } else if (book.format === 'pdf' && hl.pageNumber) {
+        pdf.goToPage(hl.pageNumber);
+      }
+    },
+    [book.format, epub, pdf],
+  );
+
+  const activePdfHighlights = useMemo(
+    () => highlights.filter((h) => h.format === 'pdf' && h.pageNumber === pdf.pageNumber),
+    [highlights, pdf.pageNumber],
+  );
+
+  const handlePdfScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const y = e.currentTarget.scrollTop;
+    if (Math.abs(y - lastScrollYRef.current) > 18) {
+      if (y > lastScrollYRef.current && chromeVisible) {
+        setChromeVisible(false);
+        setShowTypography(false);
+      }
+      lastScrollYRef.current = y;
+    }
+  };
+
+  const handlePdfTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    pdfTouchStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      time: Date.now(),
+    };
+  };
+
+  const handlePdfTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = pdfTouchStartRef.current;
+    pdfTouchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 600) {
+      if (dx < 0) pdf.nextPage();
+      else pdf.prevPage();
+    }
+  };
+
+  const renderTocList = (items: TocItem[], depth = 0) => (
+    <ul className={depth > 0 ? 'ml-4 border-l border-paper-hairline pl-3' : 'space-y-1'}>
+      {items.map((item) => (
+        <li key={item.id}>
+          <button
+            type="button"
+            onClick={() => {
+              epub.goToTarget(item.href);
+              setShowToc(false);
+            }}
+            className="w-full rounded-lg px-2.5 py-2 text-left font-serif text-sm text-paper-ink transition hover:bg-paper-surface hover:text-paper-accent"
+          >
+            {item.label}
+          </button>
+          {item.subitems && item.subitems.length > 0 && renderTocList(item.subitems, depth + 1)}
+        </li>
+      ))}
+    </ul>
+  );
+
+  const engineError = loadError || (book.format === 'epub' ? epub.error : pdf.error);
+  const engineLoading = !engineError && (book.format === 'epub' ? !epub.isReady : pdf.isLoading);
+
+  return (
+    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-paper-bg text-paper-ink">
+      {/* Auto-hiding Top Bar */}
+      <AnimatePresence>
+        {chromeVisible && (
+          <motion.header
+            initial={{ y: -72, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: -72, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="glass-surface absolute inset-x-0 top-0 z-30 border-b border-paper-hairline pt-safe"
+          >
+            <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 py-2 sm:px-5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label="Back to library"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-paper-ink transition hover:bg-paper-surface"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <div className="min-w-0">
+                  <p className="truncate font-serif text-sm font-medium leading-tight text-paper-ink">
+                    {book.title}
+                  </p>
+                  <p className="truncate font-mono text-[10px] text-paper-muted">
+                    {chapterLabel || book.author}
+                  </p>
+                </div>
+              </div>
+
+              <div className="relative flex shrink-0 items-center gap-1">
+                {book.format === 'epub' && epub.toc.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTypography(false);
+                      setShowToc((v) => !v);
+                    }}
+                    aria-label="Table of contents"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
+                  >
+                    <List className="h-4 w-4" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowTypography((v) => !v)}
+                  aria-label="Typography and theme"
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
+                    showTypography
+                      ? 'bg-paper-accentSoft text-paper-accent'
+                      : 'text-paper-muted hover:bg-paper-surface hover:text-paper-ink'
+                  }`}
+                >
+                  <Type className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTypography(false);
+                    setCompanionTab('words');
+                  }}
+                  aria-label="Open reading companion"
+                  className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-paper-hairline px-3 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+                >
+                  <BookMarked className="h-3.5 w-3.5 text-paper-accent" />
+                  <span className="hidden sm:inline">Companion</span>
+                  {savedWords.length + pinnedScenes.length > 0 && (
+                    <span className="font-mono text-[10px] text-paper-muted">
+                      {savedWords.length + pinnedScenes.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <AnimatePresence>
+              {showTypography && (
+                <TypographyPill
+                  theme={theme}
+                  typography={typography}
+                  isPdf={book.format === 'pdf'}
+                  onThemeChange={onThemeChange}
+                  onTypographyChange={onTypographyChange}
+                />
+              )}
+            </AnimatePresence>
+          </motion.header>
+        )}
+      </AnimatePresence>
+
+      {/* Main Reading Viewport */}
+      <main className="relative flex-1 overflow-hidden">
+        {engineLoading && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-paper-bg/85">
+            <Loader2 className="h-5 w-5 animate-spin text-paper-accent" />
+            <p className="font-mono text-[11px] uppercase tracking-widest text-paper-muted">
+              Typesetting {book.format.toUpperCase()}...
+            </p>
+          </div>
+        )}
+
+        {engineError && (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <p className="font-serif text-xl text-paper-ink">Unable to open volume</p>
+            <p className="mt-2 max-w-md text-xs text-paper-muted">{engineError}</p>
+            <button
+              type="button"
+              onClick={onBack}
+              className="mt-5 rounded-full bg-paper-ink px-5 py-2 text-xs font-medium text-paper-bg"
+            >
+              Return to Library
+            </button>
+          </div>
+        )}
+
+        {book.format === 'epub' ? (
+          <div className="relative flex h-full w-full items-center justify-center px-1 pt-12 pb-12 sm:px-6">
+            <div ref={epubContainerRef} className="h-full w-full max-w-4xl" />
+          </div>
+        ) : (
+          <div
+            ref={pdfHostRef}
+            onScroll={handlePdfScroll}
+            onTouchStart={handlePdfTouchStart}
+            onTouchEnd={handlePdfTouchEnd}
+            onClick={(e) => {
+              const sel = window.getSelection();
+              if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+              if ((e.target as HTMLElement).closest('button')) return;
+              setSelection(null);
+              handleToggleChrome();
+            }}
+            className="flex h-full w-full justify-center overflow-auto px-3 py-16"
+          >
+            <div
+              style={{
+                width: pdf.pageDimensions.width ? `${pdf.pageDimensions.width}px` : undefined,
+                height: pdf.pageDimensions.height ? `${pdf.pageDimensions.height}px` : undefined,
+              }}
+              className="relative my-auto shrink-0 overflow-hidden rounded-sm border border-paper-hairline bg-white shadow-editorial"
+            >
+              <canvas ref={pdfCanvasRef} className="block" />
+
+              {/* Persistent normalized PDF highlights */}
+              <div className="pointer-events-none absolute inset-0 z-[1]">
+                {activePdfHighlights.map((hl) =>
+                  (hl.rects ?? []).map((r, i) => (
+                    <div
+                      key={`${hl.id}-${i}`}
+                      style={{
+                        left: `${r.x * 100}%`,
+                        top: `${r.y * 100}%`,
+                        width: `${r.width * 100}%`,
+                        height: `${r.height * 100}%`,
+                      }}
+                      className="absolute rounded-[2px] bg-[#8B74FF]/30 mix-blend-multiply"
+                    />
+                  )),
+                )}
+              </div>
+
+              {/* Precisely aligned selectable HTML TextLayer */}
+              <div ref={pdfTextLayerRef} className="fr-pdf-text-layer" />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Auto-hiding Bottom Scrubber */}
+      <AnimatePresence>
+        {chromeVisible && (
+          <motion.footer
+            initial={{ y: 84, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 84, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="glass-surface absolute inset-x-0 bottom-0 z-30 border-t border-paper-hairline pb-safe"
+          >
+            <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => (book.format === 'epub' ? epub.prevPage() : pdf.prevPage())}
+                aria-label="Previous page"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <div className="flex flex-1 flex-col gap-1">
+                {book.format === 'pdf' && pdf.totalPages > 0 ? (
+                  <input
+                    type="range"
+                    min={1}
+                    max={pdf.totalPages}
+                    value={pdf.pageNumber}
+                    onChange={(e) => pdf.goToPage(Number(e.target.value))}
+                    aria-label="PDF page scrubber"
+                    className="fr-slider w-full"
+                  />
+                ) : (
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={percentage}
+                    onChange={(e) => {
+                      const nextPct = Number(e.target.value);
+                      setPercentage(nextPct);
+                      epub.goToPercentage(nextPct);
+                    }}
+                    aria-label="Reading progress scrubber"
+                    className="fr-slider w-full"
+                  />
+                )}
+                <div className="flex items-center justify-between font-mono text-[10px] text-paper-muted">
+                  <span>
+                    {book.format === 'pdf' && pdf.totalPages > 0
+                      ? `Page ${pdf.pageNumber} of ${pdf.totalPages}`
+                      : chapterLabel || 'Paginated'}
+                  </span>
+                  <span>{percentage}%</span>
+                </div>
+              </div>
+
+              {book.format === 'pdf' && (
+                <div className="hidden items-center gap-1 sm:flex">
+                  <button
+                    type="button"
+                    onClick={() => setPdfZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                    aria-label="Zoom out"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted hover:text-paper-ink"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="w-10 text-center font-mono text-[10px] text-paper-muted">
+                    {Math.round(pdfZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPdfZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                    aria-label="Zoom in"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted hover:text-paper-ink"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => (book.format === 'epub' ? epub.nextPage() : pdf.nextPage())}
+                aria-label="Next page"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.footer>
+        )}
+      </AnimatePresence>
+
+      {/* Single-Word Context-Ranked Dictionary Popover */}
+      <AnimatePresence>
+        {selection && selection.isSingleWord && !visualizeExcerpt && (
+          <DictionaryPopover
+            selection={selection}
+            isWordSaved={isWordSaved}
+            onSaveWord={handleSaveWord}
+            onClose={() => {
+              setSelection(null);
+              if (book.format === 'epub') epub.clearSelection();
+              else pdf.clearSelection();
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Multi-Word Floating Selection Pill */}
+      <AnimatePresence>
+        {selection && !selection.isSingleWord && !visualizeExcerpt && (
+          <SelectionPill
+            selection={selection}
+            onVisualize={() => {
+              setVisualizeExcerpt(selection.text);
+              setSelection(null);
+            }}
+            onHighlight={() => void handleHighlightSelection()}
+            onDismiss={() => {
+              setSelection(null);
+              if (book.format === 'epub') epub.clearSelection();
+              else pdf.clearSelection();
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Resilient 3-Tier Visualize Scene Sheet */}
+      <AnimatePresence>
+        {visualizeExcerpt && (
+          <VisualizeSceneSheet
+            bookId={book.id}
+            excerpt={visualizeExcerpt}
+            pollinationsApiKey={pollinationsApiKey}
+            onPinScene={handlePinScene}
+            onClose={() => setVisualizeExcerpt(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* EPUB Table of Contents Drawer */}
+      <AnimatePresence>
+        {showToc && (
+          <div className="fixed inset-0 z-50 flex justify-start">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowToc(false)}
+              className="fixed inset-0 bg-black/35 backdrop-blur-[2px]"
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              className="relative z-10 flex h-full w-full max-w-[340px] flex-col border-r border-paper-hairline bg-paper-bg text-paper-ink shadow-popover"
+            >
+              <div className="flex items-center justify-between border-b border-paper-hairline px-5 py-4 pt-safe">
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                    Table of Contents
+                  </p>
+                  <h2 className="truncate font-serif text-base font-medium">{book.title}</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowToc(false)}
+                  aria-label="Close contents"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-paper-muted hover:bg-paper-surface"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto px-3 py-4 pb-safe">
+                {renderTocList(epub.toc)}
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Per-Book Reading Companion Drawer (Saved Words, Cast & Scenes, Highlights) */}
+      <AnimatePresence>
+        {companionTab && (
+          <CompanionDrawer
+            bookTitle={book.title}
+            initialTab={companionTab}
+            savedWords={savedWords}
+            pinnedScenes={pinnedScenes}
+            highlights={highlights}
+            onDeleteWord={handleDeleteWord}
+            onDeleteScene={handleDeleteScene}
+            onDeleteHighlight={handleDeleteHighlight}
+            onJumpToHighlight={handleJumpToHighlight}
+            onClose={() => setCompanionTab(null)}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
