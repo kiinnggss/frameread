@@ -8,6 +8,7 @@ import {
 } from '../services/visualizerService';
 import {
   buildEntityVisualPrompt,
+  collectBookEvidenceForTerm,
   findStoryEntityByText,
   getSpoilerSafeEntityView,
 } from '../services/storyBibleService';
@@ -158,5 +159,43 @@ describe('storyBibleService', () => {
     expect(prompt).toContain('Heavy wool ulster overcoat');
     expect(prompt).toContain('Late Victorian England, c. 1889');
     expect(prompt).toContain('Lean face, sharp grey eyes');
+  });
+
+  it('recognizes word-like character names across chapters and respects spoiler bounds', () => {
+    const chapters = [
+      {
+        index: 0,
+        title: 'Chapter 1',
+        text: 'At dawn the timber boss spoke to Freckles beside the Limberlost trail. Freckles stood quietly near the camp.',
+      },
+      {
+        index: 1,
+        title: 'Chapter 2',
+        text: 'The morning fog cleared over the swamp and the birds sang in the tall oaks.',
+      },
+      {
+        index: 2,
+        title: 'Chapter 3',
+        text: 'McLean noticed that Freckles wore a faded blue shirt and heavy leather boots, with bright red hair and a lean face.',
+      },
+    ];
+
+    const ch3Evidence = collectBookEvidenceForTerm(chapters, 'Freckles', 2);
+    expect(ch3Evidence.isLikelyBookEntity).toBe(true);
+    expect(ch3Evidence.properNounMentions).toBeGreaterThanOrEqual(2);
+    expect(ch3Evidence.excerpts.some((e) => e.chapter === 0)).toBe(true);
+    expect(ch3Evidence.excerpts.some((e) => e.chapter === 2 && e.text.includes('faded blue shirt'))).toBe(true);
+
+    // Spoiler boundary: when reading Chapter 1 (index 0), Chapter 3 passages must not leak
+    const ch1Evidence = collectBookEvidenceForTerm(chapters, 'Freckles', 0);
+    expect(ch1Evidence.excerpts.every((e) => e.chapter === 0)).toBe(true);
+
+    // Ordinary lowercase word should not be misclassified as a book entity
+    const ordinaryWord = collectBookEvidenceForTerm(
+      [{ index: 0, title: 'Ch 1', text: 'The boy had faint freckles across his nose from the summer sun.' }],
+      'freckles',
+      0,
+    );
+    expect(ordinaryWord.isLikelyBookEntity).toBe(false);
   });
 });

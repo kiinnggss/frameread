@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  BookOpen,
   Clock,
   Expand,
   Loader2,
   MapPin,
   RefreshCw,
+  ScanSearch,
   Shirt,
   Sparkles,
   User,
@@ -20,8 +22,12 @@ interface EntityXRaySheetProps {
   allEntities: StoryEntityRecord[];
   world: BookWorldBible | null;
   currentChapter: number;
+  deepAnalyzing?: boolean;
+  deepStatusText?: string | null;
   onSelectEntity: (entity: StoryEntityRecord) => void;
   onGenerateVisual: (entity: StoryEntityRecord, customNote?: string) => Promise<void>;
+  onDeepSync?: (entity: StoryEntityRecord) => Promise<void>;
+  onOpenDictionary?: (word: string) => void;
   onClose: () => void;
 }
 
@@ -30,8 +36,12 @@ export function EntityXRaySheet({
   allEntities,
   world,
   currentChapter,
+  deepAnalyzing = false,
+  deepStatusText = null,
   onSelectEntity,
   onGenerateVisual,
+  onDeepSync,
+  onOpenDictionary,
   onClose,
 }: EntityXRaySheetProps) {
   const safe = useMemo(
@@ -57,10 +67,10 @@ export function EntityXRaySheet({
 
   // Auto-generate visual on demand when user taps an entity that hasn't rendered yet
   useEffect(() => {
-    if (!entity.imageBlob && entity.imageStatus === 'idle' && navigator.onLine) {
+    if (!deepAnalyzing && !entity.imageBlob && entity.imageStatus === 'idle' && navigator.onLine) {
       void onGenerateVisual(entity);
     }
-  }, [entity, onGenerateVisual]);
+  }, [deepAnalyzing, entity, onGenerateVisual]);
 
   const isGenerating = entity.imageStatus === 'generating' || entity.imageStatus === 'queued';
 
@@ -132,6 +142,13 @@ export function EntityXRaySheet({
 
         {/* Scrollable body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-safe">
+          {deepAnalyzing && (
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[#E8CA68]/30 bg-[#E8CA68]/10 px-3.5 py-2.5 text-xs text-[#F2EFE8]">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#E8CA68]" />
+              <span>{deepStatusText || `Reading mentions across Chapters 1-${currentChapter + 1}...`}</span>
+            </div>
+          )}
+
           {/* Portrait / Location Artwork */}
           <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#141419]">
             {imgUrl ? (
@@ -229,9 +246,22 @@ export function EntityXRaySheet({
 
           {/* Context & Meaning (Spoiler-safe) */}
           <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#E8CA68]">
-              Context in Story (Up to Ch. {safe.asOfChapter + 1})
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#E8CA68]">
+                Context in Story (Up to Ch. {safe.asOfChapter + 1})
+              </p>
+              {onDeepSync && (
+                <button
+                  type="button"
+                  disabled={deepAnalyzing}
+                  onClick={() => void onDeepSync(entity)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E8CA68]/30 bg-[#E8CA68]/10 px-2.5 py-0.5 font-mono text-[10px] text-[#E8CA68] transition hover:bg-[#E8CA68]/20 disabled:opacity-45"
+                >
+                  <ScanSearch className="h-3 w-3" />
+                  <span>{deepAnalyzing ? 'Syncing...' : `Deep Sync (Ch. 1-${Math.max(currentChapter + 1, 1)})`}</span>
+                </button>
+              )}
+            </div>
             <p className="mt-2 text-sm leading-relaxed text-white/90">{safe.summary}</p>
             {entity.aliases.length > 0 && (
               <p className="mt-2 font-mono text-[10px] text-white/45">
@@ -341,6 +371,20 @@ export function EntityXRaySheet({
                 ))}
               </div>
             </section>
+          )}
+
+          {/* Switch to standard Dictionary meaning if this is a word-like name (e.g. "Freckles") */}
+          {onOpenDictionary && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenDictionary(entity.canonicalName)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 font-mono text-[10px] text-white/60 transition hover:border-white/25 hover:text-white"
+              >
+                <BookOpen className="h-3 w-3" />
+                <span>Look up dictionary meaning instead</span>
+              </button>
+            </div>
           )}
         </div>
       </motion.aside>

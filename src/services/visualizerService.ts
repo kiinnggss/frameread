@@ -546,12 +546,12 @@ async function tryPollinations(
     }
   }
 
-  // Tier 2 Primary: keyless image.pollinations.ai (no enhance=true overhead, fast 640x420)
-  const url = `https://image.pollinations.ai/prompt/${encoded}?width=640&height=420&seed=${seed}&model=flux&nologo=true`;
+  // Tier 2 Primary: keyless image.pollinations.ai (snappy 512x512, 9s fast-fail to AI Horde)
+  const url = `https://image.pollinations.ai/prompt/${encoded}?width=512&height=512&seed=${seed}&model=flux&nologo=true`;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
-  const timeout = window.setTimeout(() => controller.abort(), 12000);
+  const timeout = window.setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (res.status === 402 || res.status === 429 || !res.ok) {
@@ -640,7 +640,7 @@ async function generateViaAiHorde(
       params: {
         width: 512,
         height: 512,
-        steps: 14,
+        steps: 10,
         cfg_scale: 7,
         sampler_name: 'k_euler_a',
         karras: true,
@@ -664,7 +664,7 @@ async function generateViaAiHorde(
   const maxPolls = 45;
 
   for (let attempt = 0; attempt < maxPolls; attempt++) {
-    await sleep(attempt === 0 ? 1400 : 2000, signal);
+    await sleep(attempt === 0 ? 1000 : 1600, signal);
 
     const checkRes = await fetch(`https://aihorde.net/api/v2/generate/check/${encodeURIComponent(jobId)}`, {
       headers: { 'Client-Agent': 'FrameRead:1.1:pwa' },

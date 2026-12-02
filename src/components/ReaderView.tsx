@@ -17,10 +17,15 @@ import {
 import { useEpubEngine, type EpubLocationState } from '../engines/epubEngine';
 import { usePdfEngine } from '../engines/pdfEngine';
 import {
+  collectBookEvidenceForTerm,
+  deepAnalyzeEntityFromBook,
   findStoryEntityByText,
+  getCachedBookChapters,
   indexBookStoryBibleUpTo,
   renderStoryEntityVisual,
+  type ChapterTextSlice,
 } from '../services/storyBibleService';
+import { inferBookWorldCue } from '../services/visualizerService';
 import {
   deleteHighlight,
   deletePinnedScene,
@@ -113,6 +118,11 @@ export function ReaderView({
   const [storyEntities, setStoryEntities] = useState<StoryEntityRecord[]>([]);
   const [activeEntity, setActiveEntity] = useState<StoryEntityRecord | null>(null);
   const [currentChapter, setCurrentChapter] = useState(0);
+  const [deepAnalyzing, setDeepAnalyzing] = useState(false);
+  const [deepStatusText, setDeepStatusText] = useState<string | null>(null);
+
+  const chaptersRef = useRef<ChapterTextSlice[]>([]);
+  const lastSelectionRef = useRef<SelectionContext | null>(null);
 
   // In-book search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -200,6 +210,12 @@ export function ReaderView({
         setHighlights(hls);
         setStoryBible(existingBible ?? null);
         setStoryEntities(existingEntities);
+        chaptersRef.current = [];
+        void getCachedBookChapters(book.id, fileBlob, book.format)
+          .then((slices) => {
+            if (active) chaptersRef.current = slices;
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!active) return;
@@ -232,10 +248,18 @@ export function ReaderView({
 
   const handleGenerateEntityVisual = useCallback(
     async (entity: StoryEntityRecord, customNote?: string) => {
-      if (!storyBible) return;
+      const world = storyBible?.world ?? {
+        genre: 'Literary Fiction',
+        eraAndTimeline: inferBookWorldCue(book.title, book.author, entity.physicalTraits || entity.role) || 'Period matching the book',
+        regions: [],
+        toneAndLighting: 'Natural atmospheric lighting matching the scene',
+        wardrobeRules: 'Period-accurate clothing faithful to the text',
+        architectureRules: 'Authentic setting architecture from the text',
+        artDirectionLock: '35mm cinematic editorial film still, rich texture, cohesive palette',
+      };
       const updated = await renderStoryEntityVisual({
         entity,
-        world: storyBible.world,
+        world,
         currentChapter,
         pollinationsApiKey,
         customNote,
@@ -247,7 +271,79 @@ export function ReaderView({
       setStoryEntities((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
       setActiveEntity((curr) => (curr?.id === updated.id ? updated : curr));
     },
-    [storyBible, currentChapter, pollinationsApiKey],
+    [storyBible, book.title, book.author, currentChapter, pollinationsApiKey],
+  );
+
+  const handleDeepAnalyzeTerm = useCallback(
+    async (
+      term: string,
+      existingEntity?: StoryEntityRecord | null,
+      fallbackSelection?: SelectionContext | null,
+    ) => {
+      const cleanTerm = term.trim().replace(/^[^a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+$/g, '');
+      if (!cleanTerm) return;
+
+      const placeholder: StoryEntityRecord = existingEntity ?? {
+        id: `${book.id}::pending::${cleanTerm.toLowerCase()}`,
+        bookId: book.id,
+        type: 'character',
+        canonicalName: cleanTerm.charAt(0).toUpperCase() + cleanTerm.slice(1),
+        aliases: [],
+        role: 'Scanning book chapters...',
+        firstSeenChapter: currentChapter,
+        biosByChapter: [
+          {
+            chapter: currentChapter,
+            summary: `Searching mentions of "${cleanTerm}" across Chapters 1-${Math.max(currentChapter + 1, 1)}...`,
+          },
+        ],
+        physicalTraits: '',
+        wardrobeTimeline: [],
+        relationships: [],
+        visualPrompt: '',
+        imageBlob: null,
+        imageStatus: 'idle',
+        updatedAt: Date.now(),
+      };
+
+      setSelection(null);
+      setShowTypography(false);
+      setActiveEntity(placeholder);
+      setDeepAnalyzing(true);
+      setDeepStatusText(
+        `Reading all mentions of "${cleanTerm}" across Chapters 1-${Math.max(currentChapter + 1, 1)}...`,
+      );
+
+      try {
+        const result = await deepAnalyzeEntityFromBook({
+          book,
+          term: cleanTerm,
+          currentChapter,
+          world: storyBible?.world ?? null,
+          existingEntity: existingEntity ?? null,
+          promptProvider,
+          promptApiKey,
+        });
+
+        if (result.entity) {
+          const resolved = result.entity;
+          setStoryEntities((prev) => {
+            const exists = prev.some((e) => e.id === resolved.id);
+            return exists ? prev.map((e) => (e.id === resolved.id ? resolved : e)) : [resolved, ...prev];
+          });
+          setActiveEntity(resolved);
+        } else if (fallbackSelection) {
+          setActiveEntity(null);
+          setSelection(fallbackSelection);
+        } else {
+          setActiveEntity(null);
+        }
+      } finally {
+        setDeepAnalyzing(false);
+        setDeepStatusText(null);
+      }
+    },
+    [book, currentChapter, storyBible?.world, promptProvider, promptApiKey],
   );
 
   const handleToggleChrome = useCallback(() => {
@@ -297,7 +393,8 @@ export function ReaderView({
   const handleSelection = useCallback(
     (sel: SelectionContext | null) => {
       if (sel && sel.isSingleWord) {
-        // Check Story Bible first so tapping/selecting a Character or Place opens its X-Ray card
+        lastSelectionRef.current = sel;
+        // 1) Check Story Bible first so tapping/selecting a Character or Place opens its X-Ray card
         const entityHit = findStoryEntityByText(storyEntities, sel.text);
         if (entityHit) {
           setSelection(null);
@@ -305,13 +402,25 @@ export function ReaderView({
           setActiveEntity(entityHit);
           return;
         }
+        // 2) Instant local check across Chapters 1..N for proper-noun characters/places (even word-like names like "Freckles")
+        if (chaptersRef.current.length > 0) {
+          const evidence = collectBookEvidenceForTerm(
+            chaptersRef.current,
+            sel.text,
+            Math.max(currentChapter, Math.min(chaptersRef.current.length - 1, 2)),
+          );
+          if (evidence.isLikelyBookEntity) {
+            void handleDeepAnalyzeTerm(sel.text, null, sel);
+            return;
+          }
+        }
       }
       setSelection(sel);
       if (sel) {
         setShowTypography(false);
       }
     },
-    [storyEntities],
+    [storyEntities, currentChapter, handleDeepAnalyzeTerm],
   );
 
   const handleEntityTap = useCallback(
@@ -779,6 +888,9 @@ export function ReaderView({
             selection={selection}
             isWordSaved={isWordSaved}
             onSaveWord={handleSaveWord}
+            onCheckBookEntity={(word) => {
+              void handleDeepAnalyzeTerm(word, null, selection);
+            }}
             onClose={() => {
               closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();
@@ -815,8 +927,22 @@ export function ReaderView({
             allEntities={storyEntities}
             world={storyBible?.world ?? null}
             currentChapter={currentChapter}
+            deepAnalyzing={deepAnalyzing}
+            deepStatusText={deepStatusText}
             onSelectEntity={setActiveEntity}
             onGenerateVisual={handleGenerateEntityVisual}
+            onDeepSync={(ent) => handleDeepAnalyzeTerm(ent.canonicalName, ent, null)}
+            onOpenDictionary={(word) => {
+              const fallback: SelectionContext = lastSelectionRef.current ?? {
+                text: word,
+                sentence: word,
+                isSingleWord: true,
+                wordCount: 1,
+                rect: { left: window.innerWidth / 2, top: window.innerHeight / 2, right: window.innerWidth / 2, bottom: window.innerHeight / 2, width: 1, height: 1 },
+              };
+              setActiveEntity(null);
+              setSelection({ ...fallback, text: word, isSingleWord: true });
+            }}
             onClose={() => closeOverlayCleanly(() => setActiveEntity(null))}
           />
         )}

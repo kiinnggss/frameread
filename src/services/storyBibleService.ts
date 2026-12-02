@@ -146,6 +146,396 @@ export async function extractBookChapters(blob: Blob, format: 'epub' | 'pdf'): P
   return slices;
 }
 
+const CHAPTER_CACHE = new Map<string, ChapterTextSlice[]>();
+
+export async function getCachedBookChapters(
+  bookId: string,
+  blob: Blob,
+  format: 'epub' | 'pdf',
+): Promise<ChapterTextSlice[]> {
+  const cached = CHAPTER_CACHE.get(bookId);
+  if (cached && cached.length > 0) return cached;
+  const extracted = await extractBookChapters(blob, format);
+  if (extracted.length > 0) {
+    CHAPTER_CACHE.set(bookId, extracted);
+  }
+  return extracted;
+}
+
+export interface BookTermEvidence {
+  term: string;
+  totalMentions: number;
+  properNounMentions: number;
+  isLikelyBookEntity: boolean;
+  excerpts: Array<{ chapter: number; text: string; score: number }>;
+}
+
+const APPEARANCE_REGEX =
+  /\b(eyes?|hair|face|tall|short|thin|lean|broad|wiry|young|old|beard|moustache|mustache|scar|freckle|hand|arm|skin|pale|dark|red|blonde|grey|gray|voice|smile|brow|shoulders?|height|age|boy|girl|man|woman|wearing|wore|dressed|coat|shirt|overalls|boots|hat|dress|cloak|jacket|suit|spectacles|glasses|ulster|gown|uniform)\b/i;
+
+/**
+ * Scan all chapters `0..maxChapterIndex` locally in milliseconds to:
+ * 1) Decide whether a tapped word (even a normal word like "Freckles") is a Character/Place in this book
+ * 2) Gather the richest descriptive passages across all chapters read so far (zero spoilers)
+ */
+export function collectBookEvidenceForTerm(
+  chapters: ChapterTextSlice[],
+  rawTerm: string,
+  maxChapterIndex: number,
+): BookTermEvidence {
+  const clean = rawTerm
+    .trim()
+    .replace(/^[^a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+$/g, '')
+    .replace(/'s$/i, '');
+
+  if (clean.length < 2) {
+    return { term: clean, totalMentions: 0, properNounMentions: 0, isLikelyBookEntity: false, excerpts: [] };
+  }
+
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const anyCaseRegex = new RegExp(`\\b${escaped}\\b`, 'gi');
+  const capitalizedTerm = clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+  const escapedCap = capitalizedTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Mid-sentence capitalized mention (preceded by a space/comma/quote, not sentence-ending punctuation)
+  const midSentenceProperRegex = new RegExp(`(?<![.!?\\n]\\s)(?<!^)\\b${escapedCap}\\b`, 'g');
+  const dialogueActionRegex = new RegExp(
+    `\\b${escapedCap}\\s+(?:said|asked|replied|cried|whispered|laughed|smiled|looked|walked|ran|stood|sat|turned|held|wore|was|had|could|would|did|felt|knew|thought)\\b|\\b(?:said|asked|told|called|named|to|for|with|from|saw|met|found)\\s+${escapedCap}\\b`,
+    'g',
+  );
+
+  let totalMentions = 0;
+  let properNounMentions = 0;
+  let dialogueHits = 0;
+  const candidates: Array<{ chapter: number; text: string; score: number }> = [];
+
+  const upperBound = Math.max(0, Math.min(chapters.length - 1, maxChapterIndex));
+  for (let i = 0; i <= upperBound; i++) {
+    const ch = chapters[i];
+    if (!ch) continue;
+    const sentences = ch.text.split(/(?<=[.!?])\s+/);
+
+    for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+      const sentence = sentences[sIdx];
+      anyCaseRegex.lastIndex = 0;
+      const matches = sentence.match(anyCaseRegex);
+      if (!matches) continue;
+
+      totalMentions += matches.length;
+      midSentenceProperRegex.lastIndex = 0;
+      const properMatches = sentence.match(midSentenceProperRegex);
+      if (properMatches) properNounMentions += properMatches.length;
+
+      dialogueActionRegex.lastIndex = 0;
+      const dlgMatches = sentence.match(dialogueActionRegex);
+      if (dlgMatches) dialogueHits += dlgMatches.length;
+
+      // Capture 1 sentence of surrounding context for richer grounding
+      const windowText = [
+        sentences[sIdx - 1] ?? '',
+        sentence,
+        sentences[sIdx + 1] ?? '',
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 360);
+
+      let score = 1;
+      if (properMatches) score += 2;
+      if (dlgMatches) score += 2;
+      if (APPEARANCE_REGEX.test(windowText)) score += 4;
+      if (GARMENT_WORDS.some((g) => new RegExp(`\\b${g}\\b`, 'i').test(windowText))) score += 4;
+      // Slightly prefer newer chapters for current clothes while still keeping early intros
+      score += (i / Math.max(1, upperBound + 1)) * 1.2;
+
+      candidates.push({ chapter: ch.index, text: windowText, score });
+    }
+  }
+
+  // Pick up to 10 high-value non-overlapping excerpts spread across chapters
+  const sorted = candidates.sort((a, b) => b.score - a.score);
+  const picked: Array<{ chapter: number; text: string; score: number }> = [];
+  for (const cand of sorted) {
+    if (picked.some((p) => p.chapter === cand.chapter && p.text.slice(0, 60) === cand.text.slice(0, 60))) {
+      continue;
+    }
+    picked.push(cand);
+    if (picked.length >= 10) break;
+  }
+  picked.sort((a, b) => a.chapter - b.chapter);
+
+  const isLikelyBookEntity =
+    properNounMentions >= 2 ||
+    dialogueHits >= 1 ||
+    (properNounMentions >= 1 && totalMentions >= 2);
+
+  return {
+    term: capitalizedTerm,
+    totalMentions,
+    properNounMentions,
+    isLikelyBookEntity,
+    excerpts: picked,
+  };
+}
+
+const DEEP_ENTITY_SYSTEM_PROMPT = `You are a careful literary analyst and costume designer.
+You will be given REAL EXCERPTS from Chapters 1 through N of a book that mention a specific name or term.
+Rules:
+1. Base EVERY fact strictly on the provided excerpts. NEVER invent a profession, title, or trait not supported by the excerpts (for example, never guess "pastor" or "detective" unless the excerpts say so).
+2. If the excerpts do NOT mention physical appearance or clothes, state "Not yet described in detail in these chapters" or infer only era-accurate clothing from the World Bible.
+3. Combine ALL physical and clothing details found across ALL provided chapters (early and recent).
+4. Return STRICT JSON ONLY:
+{
+  "isEntity": true,
+  "type": "character" | "location",
+  "canonicalName": "Best full name from the excerpts",
+  "aliases": ["short forms seen in excerpts"],
+  "role": "concise grounded role strictly from the excerpts",
+  "bio": "2-3 clear sentences explaining who/what they are based ONLY on these excerpts",
+  "physicalTraits": "all physical/appearance details mentioned across the excerpts",
+  "outfit": "clothes/attire described in the most recent excerpts (or era-accurate attire if unspecified)",
+  "accessories": "notable carried items mentioned in excerpts, or empty string",
+  "architecture": "for locations only: buildings/terrain mentioned",
+  "atmosphere": "for locations only: lighting/weather/mood mentioned",
+  "relationships": [{"name": "Other person/place in excerpts", "relation": "grounded connection"}]
+}`;
+
+interface DeepEntityJson {
+  isEntity?: boolean;
+  type?: StoryEntityType;
+  canonicalName?: string;
+  aliases?: string[];
+  role?: string;
+  bio?: string;
+  physicalTraits?: string;
+  outfit?: string;
+  accessories?: string;
+  architecture?: string;
+  atmosphere?: string;
+  relationships?: Array<{ name: string; relation: string }>;
+}
+
+/**
+ * Evidence-grounded Deep X-Ray across ALL chapters `0..currentChapter`.
+ * Fixes Chapter-1 blind spots and prevents hallucinated roles like "pastor of Freckles".
+ */
+export async function deepAnalyzeEntityFromBook(options: {
+  book: BookRecord;
+  term: string;
+  currentChapter: number;
+  world: BookWorldBible | null;
+  existingEntity?: StoryEntityRecord | null;
+  promptProvider: PromptProvider;
+  promptApiKey: string;
+}): Promise<{ entity: StoryEntityRecord | null; evidenceCount: number }> {
+  const blob = await getBookBlob(options.book.id);
+  if (!blob) return { entity: options.existingEntity ?? null, evidenceCount: 0 };
+
+  const chapters = await getCachedBookChapters(options.book.id, blob, options.book.format);
+  const scanUpTo = Math.max(options.currentChapter, Math.min(chapters.length - 1, 2));
+  const evidence = collectBookEvidenceForTerm(chapters, options.term, scanUpTo);
+
+  if (evidence.excerpts.length === 0) {
+    return { entity: options.existingEntity ?? null, evidenceCount: 0 };
+  }
+
+  const world: BookWorldBible = options.world ?? {
+    genre: 'Literary Fiction',
+    eraAndTimeline:
+      inferBookWorldCue(options.book.title, options.book.author, evidence.excerpts.map((e) => e.text).join(' ')) ||
+      'Period matching the book',
+    regions: [],
+    toneAndLighting: 'Natural atmospheric lighting matching the scenes',
+    wardrobeRules: 'Period-accurate clothing faithful to the text',
+    architectureRules: 'Authentic setting architecture from the text',
+    artDirectionLock: '35mm cinematic editorial film still, rich texture, cohesive palette',
+  };
+
+  const excerptsBlock = evidence.excerpts
+    .map((e) => `[Chapter ${e.chapter + 1}] ${e.text}`)
+    .join('\n');
+
+  const userPrompt = [
+    `Book: "${options.book.title}" by ${options.book.author}`,
+    `World / Era: ${world.eraAndTimeline} (${world.genre})`,
+    `Target name/term to analyze: "${options.term}"`,
+    `Excerpts from Chapters 1 through ${scanUpTo + 1}:\n${excerptsBlock}`,
+  ].join('\n\n');
+
+  let parsed: DeepEntityJson | null = null;
+  const key = options.promptApiKey.trim();
+
+  if (navigator.onLine && key && options.promptProvider === 'gemini') {
+    for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: DEEP_ENTITY_SYSTEM_PROMPT }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                temperature: 0.15,
+                responseMimeType: 'application/json',
+                maxOutputTokens: 900,
+              },
+            }),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          parsed = parseJsonLoose(data.candidates?.[0]?.content?.parts?.[0]?.text || '') as DeepEntityJson | null;
+          if (parsed) break;
+        }
+      } catch {
+        // Try next model
+      }
+    }
+  } else if (navigator.onLine && key && options.promptProvider === 'groq') {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          model: 'llama-3.1-8b-instant',
+          temperature: 0.15,
+          max_tokens: 900,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: DEEP_ENTITY_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        parsed = parseJsonLoose(data.choices?.[0]?.message?.content || '') as DeepEntityJson | null;
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  } else if (navigator.onLine) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch('https://text.pollinations.ai/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'openai',
+            jsonMode: true,
+            messages: [
+              { role: 'system', content: DEEP_ENTITY_SYSTEM_PROMPT },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          parsed = parseJsonLoose(await res.text()) as DeepEntityJson | null;
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+    } catch {
+      // Fall back to grounded local synthesis
+    }
+  }
+
+  if (parsed && parsed.isEntity === false && !options.existingEntity) {
+    return { entity: null, evidenceCount: evidence.totalMentions };
+  }
+
+  // Grounded offline fallback (strictly uses real excerpts, never invents fake titles)
+  const type: StoryEntityType =
+    parsed?.type === 'location' || options.existingEntity?.type === 'location' ? 'location' : 'character';
+  const canonicalName = parsed?.canonicalName?.trim() || options.existingEntity?.canonicalName || evidence.term;
+  const id = options.existingEntity?.id || slugifyEntityId(options.book.id, type, canonicalName);
+
+  const garmentMatches = GARMENT_WORDS.filter((g) =>
+    new RegExp(`\\b${g}\\b`, 'i').test(excerptsBlock),
+  );
+  const firstExcerpt = evidence.excerpts[0]?.text || '';
+  const latestExcerpt = evidence.excerpts[evidence.excerpts.length - 1]?.text || firstExcerpt;
+
+  const mergedAliases = Array.from(
+    new Set(
+      [...(options.existingEntity?.aliases ?? []), ...(parsed?.aliases ?? []), options.term.trim()]
+        .filter((a) => a.length >= 2 && a.toLowerCase() !== canonicalName.toLowerCase()),
+    ),
+  );
+
+  const summary =
+    parsed?.bio?.trim() ||
+    `Mentioned ${evidence.totalMentions} times across Chapters 1-${scanUpTo + 1}. ${firstExcerpt}`;
+
+  const physicalTraits =
+    parsed?.physicalTraits?.trim() ||
+    options.existingEntity?.physicalTraits ||
+    (type === 'character' ? `Grounded in book excerpts: ${latestExcerpt.slice(0, 140)}` : '');
+
+  const outfit =
+    parsed?.outfit?.trim() ||
+    (garmentMatches.length > 0
+      ? `${garmentMatches.slice(0, 4).join(', ')} (${world.eraAndTimeline})`
+      : options.existingEntity?.wardrobeTimeline.slice(-1)[0]?.outfit || world.wardrobeRules);
+
+  const entity: StoryEntityRecord = {
+    id,
+    bookId: options.book.id,
+    type,
+    canonicalName,
+    aliases: mergedAliases,
+    role: parsed?.role?.trim() || options.existingEntity?.role || (type === 'character' ? 'Character in book' : 'Location in book'),
+    firstSeenChapter: Math.min(
+      options.existingEntity?.firstSeenChapter ?? evidence.excerpts[0]?.chapter ?? 0,
+      evidence.excerpts[0]?.chapter ?? 0,
+    ),
+    biosByChapter: [
+      { chapter: options.currentChapter, summary },
+    ],
+    physicalTraits,
+    wardrobeTimeline:
+      type === 'character'
+        ? [
+            ...(options.existingEntity?.wardrobeTimeline.filter((w) => w.chapter !== options.currentChapter) ?? []),
+            {
+              chapter: options.currentChapter,
+              outfit,
+              accessories: parsed?.accessories?.trim() || undefined,
+            },
+          ]
+        : [],
+    architecture: parsed?.architecture?.trim() || options.existingEntity?.architecture,
+    atmosphere: parsed?.atmosphere?.trim() || options.existingEntity?.atmosphere,
+    relationships:
+      parsed?.relationships && parsed.relationships.length > 0
+        ? parsed.relationships
+            .filter((r) => r.name && r.relation)
+            .map((r) => ({ name: r.name.trim(), relation: r.relation.trim(), chapter: options.currentChapter }))
+        : (options.existingEntity?.relationships ?? []),
+    visualPrompt: '',
+    imageBlob: options.existingEntity?.imageBlob ?? null,
+    imageStatus: options.existingEntity?.imageBlob ? 'ready' : 'idle',
+    imageSource: options.existingEntity?.imageSource,
+    imageAttribution: options.existingEntity?.imageAttribution,
+    updatedAt: Date.now(),
+  };
+
+  entity.visualPrompt = buildEntityVisualPrompt(entity, world, scanUpTo);
+  await saveStoryEntity(entity);
+
+  return { entity, evidenceCount: evidence.totalMentions };
+}
+
 function normalizeNameKey(raw: string): string {
   return raw
     .toLowerCase()
@@ -782,8 +1172,17 @@ function mergeExtraction(
       if (ch.bio && !match.biosByChapter.some((b) => b.chapter === chapterIndex)) {
         match.biosByChapter.push({ chapter: chapterIndex, summary: ch.bio.trim() });
       }
-      if (ch.physicalTraits && match.physicalTraits.startsWith('Authentic literary')) {
-        match.physicalTraits = ch.physicalTraits.trim();
+      if (ch.physicalTraits) {
+        const nextTrait = ch.physicalTraits.trim();
+        if (
+          !match.physicalTraits ||
+          match.physicalTraits.startsWith('Authentic literary') ||
+          match.physicalTraits.startsWith('Not yet described')
+        ) {
+          match.physicalTraits = nextTrait;
+        } else if (!match.physicalTraits.toLowerCase().includes(nextTrait.toLowerCase().slice(0, 24))) {
+          match.physicalTraits = `${match.physicalTraits}; ${nextTrait}`.slice(0, 320);
+        }
       }
       if (ch.outfit && !match.wardrobeTimeline.some((w) => w.chapter === chapterIndex)) {
         match.wardrobeTimeline.push({

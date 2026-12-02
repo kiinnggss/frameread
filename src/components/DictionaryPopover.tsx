@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bookmark, BookmarkCheck, Loader2, Volume2, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Loader2, ScanEye, Volume2, X } from 'lucide-react';
 import { lookupWordInContext } from '../services/dictionaryService';
 import type { DictionaryEntry, SelectionContext } from '../types';
 
@@ -8,6 +8,7 @@ interface DictionaryPopoverProps {
   selection: SelectionContext;
   isWordSaved: (word: string) => boolean;
   onSaveWord: (entry: DictionaryEntry, sentence: string) => Promise<void>;
+  onCheckBookEntity?: (word: string) => void;
   onClose: () => void;
 }
 
@@ -15,6 +16,7 @@ export function DictionaryPopover({
   selection,
   isWordSaved,
   onSaveWord,
+  onCheckBookEntity,
   onClose,
 }: DictionaryPopoverProps) {
   const [entry, setEntry] = useState<DictionaryEntry | null>(null);
@@ -236,27 +238,43 @@ export function DictionaryPopover({
           )}
         </div>
 
-        {/* Footer: Save Word + Attribution */}
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-paper-hairline pt-2.5">
-          <span className="truncate font-mono text-[9px] text-paper-muted">
-            {entry?.attribution ?? 'FreeDictionaryAPI · Wiktionary'}
-          </span>
-
-          {entry && (
+        {/* Footer: Check Book Entity + Save Word + Attribution */}
+        <div className="mt-3 space-y-2 border-t border-paper-hairline pt-2.5">
+          {onCheckBookEntity && (
             <button
               type="button"
-              onClick={() => void handleSave()}
-              disabled={saving || saved}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                saved
-                  ? 'border border-paper-hairline bg-paper-surface text-paper-muted'
-                  : 'bg-paper-accent text-white hover:opacity-90'
-              }`}
+              onClick={() => onCheckBookEntity(selection.text)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-paper-accent/30 bg-paper-accentSoft/40 px-3 py-1.5 text-xs font-medium text-paper-accent transition hover:bg-paper-accentSoft"
             >
-              {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-paper-accent" /> : <Bookmark className="h-3.5 w-3.5" />}
-              <span>{saved ? 'Saved' : saving ? 'Saving...' : 'Save Word'}</span>
+              <ScanEye className="h-3.5 w-3.5" />
+              <span>
+                Character or place? Check book for &ldquo;
+                {selection.text.replace(/^[^a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+$/g, '')}&rdquo;
+              </span>
             </button>
           )}
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-[9px] text-paper-muted">
+              {entry?.attribution ?? 'FreeDictionaryAPI · Wiktionary'}
+            </span>
+
+            {entry && (
+              <button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={saving || saved}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                  saved
+                    ? 'border border-paper-hairline bg-paper-surface text-paper-muted'
+                    : 'bg-paper-accent text-white hover:opacity-90'
+                }`}
+              >
+                {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-paper-accent" /> : <Bookmark className="h-3.5 w-3.5" />}
+                <span>{saved ? 'Saved' : saving ? 'Saving...' : 'Save Word'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </motion.div>
