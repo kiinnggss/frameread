@@ -45,6 +45,14 @@ export function resolveCloudProvider(keys: CloudNarratorKeys): CloudVoiceProvide
   return null;
 }
 
+/** Return all configured Studio providers in priority order so one can fail over to the other. */
+export function listAvailableCloudProviders(keys: CloudNarratorKeys): CloudVoiceProvider[] {
+  const list: CloudVoiceProvider[] = [];
+  if (keys.pollinationsApiKey.trim()) list.push('pollinations');
+  if (keys.promptProvider === 'gemini' && keys.promptApiKey.trim()) list.push('gemini');
+  return list;
+}
+
 export function listCloudVoices(provider: CloudVoiceProvider, gender?: NarratorGender): CloudVoice[] {
   return CLOUD_VOICES.filter((v) => v.provider === provider && (!gender || v.gender === gender));
 }
@@ -102,22 +110,50 @@ export class CloudNarrationError extends Error {
 }
 
 async function synthesizePollinations(text: string, voice: string, key: string, signal?: AbortSignal): Promise<Blob> {
+  // Replace slashes/newlines so URL path segments never trigger 400/404 on edge proxies
+  const safePathText = text.replace(/[/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
   const url =
-    `https://gen.pollinations.ai/audio/${encodeURIComponent(text)}` +
+    `https://gen.pollinations.ai/audio/${encodeURIComponent(safePathText)}` +
     `?voice=${encodeURIComponent(voice)}&key=${encodeURIComponent(key)}`;
   const res = await fetch(url, { signal });
   const type = res.headers.get('content-type') || '';
-  if (!res.ok || !type.startsWith('audio/')) {
-    let detail = '';
-    try {
-      const body = (await res.json()) as { error?: { message?: string } };
-      detail = body.error?.message ?? '';
-    } catch {
-      // Non-JSON error body
-    }
-    throw new CloudNarrationError(detail || `Pollinations voice returned HTTP ${res.status}`, res.status);
+  if (res.ok && type.startsWith('audio/')) {
+    const blob = await res.blob();
+    if (blob.size > 256) return blob;
   }
-  return res.blob();
+
+  // Fallback to Pollinations OpenAI-compatible POST endpoint if GET path failed
+  try {
+    const postRes = await fetch(
+      `https://gen.pollinations.ai/v1/audio/speech?key=${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          model: 'openai-audio',
+          input: safePathText,
+          voice,
+        }),
+      },
+    );
+    const postType = postRes.headers.get('content-type') || '';
+    if (postRes.ok && postType.startsWith('audio/')) {
+      const postBlob = await postRes.blob();
+      if (postBlob.size > 256) return postBlob;
+    }
+  } catch {
+    // Fall through to original error reporting
+  }
+
+  let detail = '';
+  try {
+    const body = (await res.json()) as { error?: { message?: string } };
+    detail = body.error?.message ?? '';
+  } catch {
+    // Non-JSON error body
+  }
+  throw new CloudNarrationError(detail || `Pollinations voice returned HTTP ${res.status}`, res.status);
 }
 
 async function synthesizeGemini(text: string, voice: string, key: string, signal?: AbortSignal): Promise<Blob> {

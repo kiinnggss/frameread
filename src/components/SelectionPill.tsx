@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Highlighter, MessageSquarePlus, Sparkles, X } from 'lucide-react';
+import { Headphones, Highlighter, MessageSquarePlus, Sparkles, X } from 'lucide-react';
 import type { HighlightRecord, SelectionContext } from '../types';
 
 interface SelectionPillProps {
   selection: SelectionContext;
   onVisualize: () => void;
   onHighlight: (color: HighlightRecord['color'], note?: string) => void;
+  onListenFromHere?: () => void;
   onDismiss: () => void;
 }
 
@@ -25,6 +26,7 @@ export function SelectionPill({
   selection,
   onVisualize,
   onHighlight,
+  onListenFromHere,
   onDismiss,
 }: SelectionPillProps) {
   const dockBottom = isMobileTouchViewport();
@@ -77,11 +79,24 @@ export function SelectionPill({
           <button
             type="button"
             onClick={onVisualize}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-paper-accent px-3.5 py-2 text-xs font-medium text-white transition active:scale-[0.98]"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-paper-accent px-3 py-2 text-xs font-medium text-white transition active:scale-[0.98]"
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>Visualize</span>
           </button>
+
+          {onListenFromHere && (
+            <button
+              type="button"
+              onClick={onListenFromHere}
+              title="Listen from this passage"
+              aria-label="Listen from here"
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/85 px-2.5 text-xs font-medium text-paper-ink transition active:scale-[0.98]"
+            >
+              <Headphones className="h-3.5 w-3.5 text-paper-accent" />
+              <span>Listen</span>
+            </button>
+          )}
 
           <div className="flex items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/80 px-2 py-1">
             {HIGHLIGHT_SWATCHES.map((sw) => (
@@ -159,6 +174,18 @@ export function SelectionPill({
           <Sparkles className="h-3.5 w-3.5" />
           <span>Visualize Scene</span>
         </button>
+
+        {onListenFromHere && (
+          <button
+            type="button"
+            onClick={onListenFromHere}
+            aria-label="Listen from here"
+            className="inline-flex items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/80 px-2.5 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+          >
+            <Headphones className="h-3.5 w-3.5 text-paper-accent" />
+            <span>Listen here</span>
+          </button>
+        )}
 
         <div className="inline-flex items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/70 px-2 py-1">
           <Highlighter className="mr-0.5 h-3 w-3 text-paper-muted" />

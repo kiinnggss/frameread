@@ -824,6 +824,40 @@ export function useEpubEngine({
     return results;
   }, []);
 
+  const getVisibleTextSnippet = useCallback((): string => {
+    const rendition = renditionRef.current;
+    if (!rendition) return '';
+    try {
+      const rawContents = rendition.getContents() as unknown;
+      const list: Contents[] = Array.isArray(rawContents)
+        ? (rawContents as Contents[])
+        : rawContents
+          ? [rawContents as Contents]
+          : [];
+      for (const c of list) {
+        const doc = c?.document;
+        const iframe = c?.window?.frameElement as HTMLElement | null;
+        if (!doc || !iframe) continue;
+        const iframeRect = iframe.getBoundingClientRect();
+        // Find the first readable paragraph intersecting the visible viewport
+        const nodes = Array.from(doc.querySelectorAll('p, div, li, blockquote, h1, h2, h3'));
+        for (const el of nodes) {
+          const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (text.length < 25) continue;
+          const r = el.getBoundingClientRect();
+          const screenBottom = iframeRect.top + r.bottom;
+          const screenTop = iframeRect.top + r.top;
+          if (screenBottom >= 56 && screenTop <= window.innerHeight - 60) {
+            return text.slice(0, 160);
+          }
+        }
+      }
+    } catch {
+      // Ignore cross-frame/detached errors
+    }
+    return '';
+  }, []);
+
   return {
     isReady,
     error,
@@ -834,6 +868,7 @@ export function useEpubEngine({
     goToTarget,
     goToPercentage,
     clearSelection,
+    getVisibleTextSnippet,
     searchBook,
   };
 }

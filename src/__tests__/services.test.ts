@@ -13,6 +13,7 @@ import {
   getSpoilerSafeEntityView,
 } from '../services/storyBibleService';
 import {
+  findNarrationPositionForText,
   formatVoiceDisplayName,
   inferVoiceGender,
   isRoboticOrNoveltyVoice,
@@ -22,6 +23,7 @@ import {
 import { detectSceneMood, inferBookBaselineMood } from '../services/moodMusicService';
 import {
   defaultCloudVoice,
+  listAvailableCloudProviders,
   listCloudVoices,
   pcm16ToWavBlob,
   resolveCloudProvider,
@@ -325,5 +327,26 @@ describe('cloudNarratorService', () => {
     expect(tag).toBe('RIFF');
     expect(header.getUint32(24, true)).toBe(24000);
     expect(header.getUint32(40, true)).toBe(480);
+  });
+
+  it('lists all configured Studio providers for failover and locates tapped passages accurately', () => {
+    expect(
+      listAvailableCloudProviders({
+        pollinationsApiKey: 'pk_123',
+        promptProvider: 'gemini',
+        promptApiKey: 'AIza_abc',
+      }),
+    ).toEqual(['pollinations', 'gemini']);
+
+    const chapters = [
+      { index: 1, text: 'Chapter One opens on Baker Street. Holmes inspected the old walking stick carefully.' },
+      {
+        index: 2,
+        text: 'Chapter Two begins with a letter. Dr. Mortimer read the manuscript aloud by the firelight. A spectral hound haunted the moor.',
+      },
+    ];
+    const loc = findNarrationPositionForText(chapters, 'spectral hound haunted the moor', 2, 70);
+    expect(loc.chapterArrayIdx).toBe(1);
+    expect(loc.blockIdx).toBeGreaterThanOrEqual(1);
   });
 });

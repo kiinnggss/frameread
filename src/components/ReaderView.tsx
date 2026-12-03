@@ -28,6 +28,7 @@ import {
   renderStoryEntityVisual,
   type ChapterTextSlice,
 } from '../services/storyBibleService';
+import { findNarrationPositionForText } from '../services/audiobookService';
 import { inferBookWorldCue } from '../services/visualizerService';
 import {
   deleteHighlight,
@@ -60,7 +61,11 @@ import type {
   TocItem,
   TypographySettings,
 } from '../types';
-import { AudiobookPlayerBar } from './AudiobookPlayerBar';
+import {
+  AudiobookPlayerBar,
+  NARRATION_BLOCK_CHARS,
+  type AudiobookStartTarget,
+} from './AudiobookPlayerBar';
 import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
 import { DictionaryPopover } from './DictionaryPopover';
 import { EntityXRaySheet } from './EntityXRaySheet';
@@ -115,6 +120,7 @@ export function ReaderView({
   const [showToc, setShowToc] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showAudiobook, setShowAudiobook] = useState(false);
+  const [audioStartTarget, setAudioStartTarget] = useState<AudiobookStartTarget | null>(null);
   const [bookmarkToast, setBookmarkToast] = useState<string | null>(null);
   const [companionTab, setCompanionTab] = useState<CompanionTab | null>(null);
   const [bookChapters, setBookChapters] = useState<ChapterTextSlice[]>([]);
@@ -616,6 +622,34 @@ export function ReaderView({
     window.setTimeout(() => setBookmarkToast(null), 2400);
   }, [book.id, book.format, book.cfi, pdf.pageNumber, pdf.totalPages, chapterLabel, currentChapter, percentage]);
 
+  const resolveCurrentVisibleNarrationPos = useCallback(() => {
+    const slices = chaptersRef.current;
+    if (slices.length === 0) return null;
+    const snippet = book.format === 'epub' ? epub.getVisibleTextSnippet() : '';
+    return findNarrationPositionForText(slices, snippet, currentChapter, NARRATION_BLOCK_CHARS);
+  }, [book.format, epub, currentChapter]);
+
+  const handleListenFromText = useCallback(
+    (snippet: string) => {
+      const slices = chaptersRef.current;
+      const loc =
+        slices.length > 0
+          ? findNarrationPositionForText(slices, snippet, currentChapter, NARRATION_BLOCK_CHARS)
+          : { chapterArrayIdx: 0, blockIdx: 0 };
+      setSelection(null);
+      if (book.format === 'epub') epub.clearSelection();
+      else pdf.clearSelection();
+      setShowAudiobook(true);
+      setAudioStartTarget({
+        chapterArrayIdx: loc.chapterArrayIdx,
+        blockIdx: loc.blockIdx,
+        autoPlay: true,
+        nonce: Date.now(),
+      });
+    },
+    [book.format, currentChapter, epub, pdf],
+  );
+
   // Estimate remaining reading time (220 words/min) from cached chapter text
   const remainingMinutes = useMemo(() => {
     if (bookChapters.length === 0) return null;
@@ -706,7 +740,20 @@ export function ReaderView({
                   onClick={() => {
                     setShowTypography(false);
                     setShowMoreMenu(false);
-                    setShowAudiobook((v) => !v);
+                    setShowAudiobook((wasOpen) => {
+                      if (!wasOpen) {
+                        const loc = resolveCurrentVisibleNarrationPos();
+                        if (loc) {
+                          setAudioStartTarget({
+                            chapterArrayIdx: loc.chapterArrayIdx,
+                            blockIdx: loc.blockIdx,
+                            autoPlay: false,
+                            nonce: Date.now(),
+                          });
+                        }
+                      }
+                      return !wasOpen;
+                    });
                   }}
                   title={showAudiobook ? 'Hide Story Audiobook' : 'Listen with Story Soundtrack'}
                   aria-label="Toggle Story Audiobook player"
@@ -1038,6 +1085,8 @@ export function ReaderView({
             promptProvider={promptProvider}
             promptApiKey={promptApiKey}
             initialPrefs={audiobookPrefs}
+            startTarget={audioStartTarget}
+            onRequestSyncToPage={resolveCurrentVisibleNarrationPos}
             onSavePrefs={onAudiobookPrefsChange}
             onClose={() => setShowAudiobook(false)}
           />
@@ -1054,6 +1103,7 @@ export function ReaderView({
             onCheckBookEntity={(word) => {
               void handleDeepAnalyzeTerm(word, null, selection);
             }}
+            onListenFromHere={(sentence) => handleListenFromText(sentence)}
             onClose={() => {
               closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();
@@ -1073,6 +1123,7 @@ export function ReaderView({
               setSelection(null);
             }}
             onHighlight={(color, note) => void handleHighlightSelection(color, note)}
+            onListenFromHere={() => handleListenFromText(selection.sentence || selection.text)}
             onDismiss={() => {
               closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();

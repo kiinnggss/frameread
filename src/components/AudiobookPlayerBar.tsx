@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Headphones,
   Loader2,
+  LocateFixed,
   Music2,
   Pause,
   Play,
@@ -16,10 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  formatVoiceDisplayName,
-  inferVoiceGender,
-  listNarratorVoices,
-  pickNarratorVoiceByGender,
   splitChapterIntoNarratableBlocks,
   type NarratorGender,
 } from '../services/audiobookService';
@@ -28,9 +25,10 @@ import {
   CloudNarrationError,
   createSilentWavUrl,
   defaultCloudVoice,
+  listAvailableCloudProviders,
   listCloudVoices,
-  resolveCloudProvider,
   type CloudNarratorKeys,
+  type CloudVoiceProvider,
 } from '../services/cloudNarratorService';
 import {
   detectSceneMood,
@@ -41,6 +39,13 @@ import {
 } from '../services/moodMusicService';
 import type { ChapterTextSlice } from '../services/storyBibleService';
 import type { AudiobookPreferences, BookWorldBible, PromptProvider, StoryMood } from '../types';
+
+export interface AudiobookStartTarget {
+  chapterArrayIdx: number;
+  blockIdx: number;
+  autoPlay?: boolean;
+  nonce: number;
+}
 
 interface AudiobookPlayerBarProps {
   bookTitle: string;
@@ -53,14 +58,14 @@ interface AudiobookPlayerBarProps {
   promptProvider: PromptProvider;
   promptApiKey: string;
   initialPrefs?: AudiobookPreferences;
+  startTarget?: AudiobookStartTarget | null;
+  onRequestSyncToPage?: () => { chapterArrayIdx: number; blockIdx: number } | null;
   onSavePrefs?: (patch: Partial<AudiobookPreferences>) => void;
   onClose: () => void;
 }
 
-type NarratorEngine = 'cloud' | 'device';
-
 const SPEED_OPTIONS = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
-const NARRATION_BLOCK_CHARS = 360;
+export const NARRATION_BLOCK_CHARS = 280;
 const PREFETCH_AHEAD = 2;
 
 export function AudiobookPlayerBar({
@@ -74,6 +79,8 @@ export function AudiobookPlayerBar({
   promptProvider,
   promptApiKey,
   initialPrefs,
+  startTarget,
+  onRequestSyncToPage,
   onSavePrefs,
   onClose,
 }: AudiobookPlayerBarProps) {
@@ -81,19 +88,30 @@ export function AudiobookPlayerBar({
     () => ({ pollinationsApiKey, promptProvider, promptApiKey }),
     [pollinationsApiKey, promptProvider, promptApiKey],
   );
-  const cloudProvider = resolveCloudProvider(cloudKeys);
-  const speechSupported =
-    typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+  const availableProviders = useMemo(() => listAvailableCloudProviders(cloudKeys), [cloudKeys]);
+  const [activeProvider, setActiveProvider] = useState<CloudVoiceProvider | null>(
+    availableProviders[0] ?? null,
+  );
 
-  const safeInitialChapter = Math.max(0, Math.min(chapters.length - 1, currentChapter));
-  const [chapterIdx, setChapterIdx] = useState(safeInitialChapter);
-  const [blockIdx, setBlockIdx] = useState(0);
+  // Resolve initial chapter index cleanly by matching spine index rather than raw array offset
+  const initialChapterArrayIdx = useMemo(() => {
+    if (startTarget && chapters[startTarget.chapterArrayIdx]) {
+      return startTarget.chapterArrayIdx;
+    }
+    const bySpine = chapters.findIndex((c) => c.index === currentChapter);
+    if (bySpine >= 0) return bySpine;
+    return Math.max(0, Math.min(chapters.length - 1, currentChapter));
+  }, [chapters, currentChapter, startTarget]);
+
+  const [chapterIdx, setChapterIdx] = useState(initialChapterArrayIdx);
+  const [blockIdx, setBlockIdx] = useState(startTarget?.blockIdx ?? 0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [showMixer, setShowMixer] = useState(false);
 
   const baselineMood = useMemo(
-    () => inferBookBaselineMood(world, bookTitle, chapters[safeInitialChapter]?.text ?? ''),
-    [world, bookTitle, chapters, safeInitialChapter],
+    () => inferBookBaselineMood(world, bookTitle, chapters[initialChapterArrayIdx]?.text ?? ''),
+    [world, bookTitle, chapters, initialChapterArrayIdx],
   );
 
   const [musicMode, setMusicMode] = useState<'auto' | 'off' | StoryMood>(initialPrefs?.musicMode ?? 'auto');
@@ -105,23 +123,18 @@ export function AudiobookPlayerBar({
   const [musicVolume, setMusicVolume] = useState(initialPrefs?.musicVolume ?? 0.35);
   const [rate, setRate] = useState(initialPrefs?.rate ?? 1.0);
   const [narratorGender, setNarratorGender] = useState<NarratorGender>(initialPrefs?.gender ?? 'female');
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>(initialPrefs?.deviceVoiceUri ?? '');
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [engine, setEngine] = useState<NarratorEngine>(
-    cloudProvider ? (initialPrefs?.preferredEngine ?? 'cloud') : 'device',
-  );
   const [cloudVoiceId, setCloudVoiceId] = useState<string>(() => {
-    if (!cloudProvider) return '';
+    const prov = availableProviders[0];
+    if (!prov) return '';
     if (
       initialPrefs?.cloudVoiceId &&
-      listCloudVoices(cloudProvider).some((v) => v.id === initialPrefs.cloudVoiceId)
+      listCloudVoices(prov).some((v) => v.id === initialPrefs.cloudVoiceId)
     ) {
       return initialPrefs.cloudVoiceId;
     }
-    return defaultCloudVoice(cloudProvider, initialPrefs?.gender ?? 'female').id;
+    return defaultCloudVoice(prov, initialPrefs?.gender ?? 'female').id;
   });
-  const [isBuffering, setIsBuffering] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const playerRef = useRef<DualDeckMoodPlayer | null>(null);
   const sessionTokenRef = useRef(0);
@@ -129,40 +142,48 @@ export function AudiobookPlayerBar({
   const isPlayingRef = useRef(false);
   const rateRef = useRef(rate);
   const genderRef = useRef<NarratorGender>(narratorGender);
-  const voiceUriRef = useRef(selectedVoiceUri);
   const musicModeRef = useRef(musicMode);
   const baselineMoodRef = useRef(baselineMood);
-  const engineRef = useRef<NarratorEngine>(engine);
+  const providerRef = useRef<CloudVoiceProvider | null>(activeProvider);
+  const availableProvidersRef = useRef<CloudVoiceProvider[]>(availableProviders);
   const cloudVoiceRef = useRef(cloudVoiceId);
   const cloudKeysRef = useRef(cloudKeys);
-  const cloudProviderRef = useRef(cloudProvider);
   const narratorAudioRef = useRef<HTMLAudioElement | null>(null);
   const narratorUrlRef = useRef<string | null>(null);
   const silentUrlRef = useRef<string | null>(null);
   const cacheRef = useRef(new CloudNarrationCache(16));
+  const lastHandledNonceRef = useRef<number | null>(null);
 
   rateRef.current = rate;
   genderRef.current = narratorGender;
-  voiceUriRef.current = selectedVoiceUri;
   musicModeRef.current = musicMode;
   baselineMoodRef.current = baselineMood;
-  engineRef.current = engine;
+  providerRef.current = activeProvider;
+  availableProvidersRef.current = availableProviders;
   cloudVoiceRef.current = cloudVoiceId;
   cloudKeysRef.current = cloudKeys;
-  cloudProviderRef.current = cloudProvider;
 
-  // Keys can change while the player is open (Settings) — keep engine/voice valid
+  // Keep activeProvider and cloudVoiceId valid if keys change in Settings
   useEffect(() => {
-    if (!cloudProvider) {
-      setEngine('device');
+    if (availableProviders.length === 0) {
+      setActiveProvider(null);
+      setCloudVoiceId('');
       return;
     }
+    const nextProv =
+      activeProvider && availableProviders.includes(activeProvider)
+        ? activeProvider
+        : availableProviders[0];
+    if (nextProv !== activeProvider) {
+      setActiveProvider(nextProv);
+      providerRef.current = nextProv;
+    }
     setCloudVoiceId((prev) =>
-      listCloudVoices(cloudProvider).some((v) => v.id === prev)
+      listCloudVoices(nextProv).some((v) => v.id === prev)
         ? prev
-        : defaultCloudVoice(cloudProvider, genderRef.current).id,
+        : defaultCloudVoice(nextProv, genderRef.current).id,
     );
-  }, [cloudProvider]);
+  }, [availableProviders, activeProvider]);
 
   const activeChapter = chapters[chapterIdx] ?? null;
   const blocks = useMemo(
@@ -170,7 +191,8 @@ export function AudiobookPlayerBar({
     [activeChapter],
   );
   const currentBlockText = blocks[blockIdx] ?? '';
-  const progressPct = blocks.length > 0 ? Math.round(((blockIdx + 1) / blocks.length) * 100) : 0;
+  const progressPct =
+    blocks.length <= 1 ? 0 : Math.round((blockIdx / (blocks.length - 1)) * 100);
 
   // Keep baseline mood synced if World Bible arrives after opening player
   useEffect(() => {
@@ -179,10 +201,10 @@ export function AudiobookPlayerBar({
     }
   }, [baselineMood, musicMode, isPlaying]);
 
-  // Initialize DualDeckMoodPlayer once and clean up everything on unmount
+  // Initialize DualDeckMoodPlayer & Studio HTMLAudioElement once and dispose cleanly on unmount
   useEffect(() => {
     const player = new DualDeckMoodPlayer({ cooldownMs: 45_000, crossfadeMs: 3_200 });
-    player.setMasterVolume(0.35 * 0.65);
+    player.setMasterVolume(musicVolume * 0.65);
     playerRef.current = player;
 
     const narratorAudio = new Audio();
@@ -196,9 +218,8 @@ export function AudiobookPlayerBar({
       if (pauseTimerRef.current !== null) {
         window.clearTimeout(pauseTimerRef.current);
       }
-      if (speechSupported) {
-        window.speechSynthesis.cancel();
-      }
+      narratorAudio.onended = null;
+      narratorAudio.onerror = null;
       narratorAudio.pause();
       narratorAudio.removeAttribute('src');
       narratorAudio.load();
@@ -214,30 +235,8 @@ export function AudiobookPlayerBar({
         navigator.mediaSession.playbackState = 'none';
       }
     };
-  }, [speechSupported]);
-
-  // Load device speech voices (Chrome loads them asynchronously via voiceschanged)
-  useEffect(() => {
-    if (!speechSupported) return;
-    const syncVoices = () => {
-      const list = listNarratorVoices();
-      setVoices(list);
-      setSelectedVoiceUri((prev) => {
-        if (prev && list.some((v) => v.voiceURI === prev)) return prev;
-        return pickNarratorVoiceByGender(list, genderRef.current).voice?.voiceURI ?? '';
-      });
-    };
-    syncVoices();
-    window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
-    return () => {
-      window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
-    };
-  }, [speechSupported]);
-
-  const genderFilteredVoices = useMemo(() => {
-    const exact = voices.filter((v) => inferVoiceGender(v) === narratorGender);
-    return exact.length > 0 ? exact : voices;
-  }, [voices, narratorGender]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync music volume slider to DualDeckMoodPlayer
   useEffect(() => {
@@ -250,9 +249,6 @@ export function AudiobookPlayerBar({
       window.clearTimeout(pauseTimerRef.current);
       pauseTimerRef.current = null;
     }
-    if (speechSupported) {
-      window.speechSynthesis.cancel();
-    }
     const narratorAudio = narratorAudioRef.current;
     if (narratorAudio) {
       narratorAudio.onended = null;
@@ -260,13 +256,11 @@ export function AudiobookPlayerBar({
       narratorAudio.pause();
     }
     setIsBuffering(false);
-  }, [speechSupported]);
+  }, []);
 
-  /** Queue cloud clips for the next few blocks so playback has no gaps. */
+  /** Prefetch the next Studio voice clips so sentences flow smoothly. */
   const prefetchAhead = useCallback(
-    (chIdx: number, blkIdx: number) => {
-      const provider = cloudProviderRef.current;
-      if (!provider) return;
+    (provider: CloudVoiceProvider, voiceId: string, chIdx: number, blkIdx: number) => {
       let ch = chIdx;
       let blk = blkIdx;
       let chBlocks = splitChapterIntoNarratableBlocks(chapters[ch]?.text ?? '', NARRATION_BLOCK_CHARS);
@@ -280,9 +274,7 @@ export function AudiobookPlayerBar({
         }
         const text = chBlocks[blk];
         if (text) {
-          cacheRef.current
-            .get(provider, cloudVoiceRef.current, text, cloudKeysRef.current)
-            .catch(() => {});
+          cacheRef.current.get(provider, voiceId, text, cloudKeysRef.current).catch(() => {});
         }
       }
     },
@@ -301,7 +293,6 @@ export function AudiobookPlayerBar({
 
       const chBlocks = splitChapterIntoNarratableBlocks(ch.text, NARRATION_BLOCK_CHARS);
       if (chBlocks.length === 0) {
-        // Skip empty chapters automatically
         if (targetChIdx + 1 < chapters.length) {
           setChapterIdx(targetChIdx + 1);
           setBlockIdx(0);
@@ -327,15 +318,28 @@ export function AudiobookPlayerBar({
         playerRef.current?.pause();
       } else {
         const desiredMood =
-          mode === 'auto'
-            ? detectSceneMood(text, baselineMoodRef.current).mood
-            : mode;
-        void playerRef.current?.playMood(desiredMood, { force: forceMusicStart || mode !== 'auto' }).then((switched) => {
-          if (switched || forceMusicStart || mode !== 'auto') {
-            setActiveMood(desiredMood);
-          }
-        });
+          mode === 'auto' ? detectSceneMood(text, baselineMoodRef.current).mood : mode;
+        void playerRef.current
+          ?.playMood(desiredMood, { force: forceMusicStart || mode !== 'auto' })
+          .then((switched) => {
+            if (switched || forceMusicStart || mode !== 'auto') {
+              setActiveMood(desiredMood);
+            }
+          });
       }
+
+      const primaryProvider = providerRef.current ?? availableProvidersRef.current[0] ?? null;
+      const narratorAudio = narratorAudioRef.current;
+      if (!primaryProvider || !narratorAudio) {
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        setStatusMessage('Add a free Pollinations or Gemini key in Settings to enable Studio voices.');
+        return;
+      }
+
+      stopSpeechOnly();
+      const token = sessionTokenRef.current;
+      setIsBuffering(true);
 
       const goNext = () => {
         if (clampedBlk + 1 < chBlocks.length) {
@@ -349,122 +353,115 @@ export function AudiobookPlayerBar({
         }
       };
 
-      // Studio cloud narrator: same natural voice on every phone
-      const provider = cloudProviderRef.current;
-      const narratorAudio = narratorAudioRef.current;
-      if (engineRef.current === 'cloud' && provider && narratorAudio) {
-        stopSpeechOnly();
-        const token = sessionTokenRef.current;
-        setIsBuffering(true);
-        prefetchAhead(targetChIdx, clampedBlk);
+      // Build Studio-only failover order (never falls back to phone speechSynthesis)
+      const providerOrder: CloudVoiceProvider[] = [
+        primaryProvider,
+        ...availableProvidersRef.current.filter((p) => p !== primaryProvider),
+      ];
 
-        cacheRef.current
-          .get(provider, cloudVoiceRef.current, text, cloudKeysRef.current)
-          .then(async (blob) => {
-            if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
-            if (narratorUrlRef.current) URL.revokeObjectURL(narratorUrlRef.current);
-            const url = URL.createObjectURL(blob);
-            narratorUrlRef.current = url;
-            narratorAudio.src = url;
-            narratorAudio.playbackRate = rateRef.current;
-            narratorAudio.onended = () => {
-              if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
-              playerRef.current?.setDucked(false);
-              pauseTimerRef.current = window.setTimeout(() => {
-                if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
-                goNext();
-              }, 220);
-            };
-            narratorAudio.onerror = () => {
-              if (sessionTokenRef.current !== token) return;
-              goNext();
-            };
-            await narratorAudio.play();
-            if (sessionTokenRef.current !== token) return;
-            setIsBuffering(false);
-            playerRef.current?.setDucked(true);
-          })
-          .catch((err: unknown) => {
-            if (sessionTokenRef.current !== token) return;
-            setIsBuffering(false);
-            const status = err instanceof CloudNarrationError ? err.status : null;
-            const reason =
-              status === 401 || status === 403
-                ? 'Studio voice key was rejected. Check it in Settings.'
-                : status === 429
-                  ? 'Studio voice is rate-limited right now.'
-                  : 'Studio voice could not load.';
-            if (speechSupported) {
-              // Keep the story going on the phone voice instead of stopping
-              setEngine('device');
-              engineRef.current = 'device';
-              setStatusMessage(`${reason} Switched to phone voice.`);
-              speakFrom(targetChIdx, clampedBlk, false);
-            } else {
-              isPlayingRef.current = false;
-              setIsPlaying(false);
-              setStatusMessage(reason);
-            }
-          });
-        return;
-      }
-
-      if (!speechSupported) {
-        setStatusMessage('Voice narration is unavailable on this browser, playing story soundtrack only.');
-        return;
-      }
-
-      stopSpeechOnly();
-      const token = sessionTokenRef.current;
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = rateRef.current;
-      utterance.pitch = 1.0;
-
-      const availableVoices = listNarratorVoices();
-      const picked = pickNarratorVoiceByGender(availableVoices, genderRef.current);
-      const chosen =
-        availableVoices.find((v) => v.voiceURI === voiceUriRef.current) ?? picked.voice;
-      if (chosen) {
-        utterance.voice = chosen;
-        utterance.lang = chosen.lang;
-        // Apply gentle pitch cue only if the device has no native voice of the requested gender
-        const chosenGender = inferVoiceGender(chosen);
-        utterance.pitch =
-          chosenGender === genderRef.current
-            ? 1.0
-            : picked.matchedGender
-              ? 1.0
-              : picked.fallbackPitch;
-      }
-
-      utterance.onstart = () => {
-        if (sessionTokenRef.current !== token) return;
-        playerRef.current?.setDucked(true);
+      const tryProviders = async (): Promise<{ blob: Blob; provider: CloudVoiceProvider; voiceId: string }> => {
+        let lastErr: unknown = null;
+        for (const prov of providerOrder) {
+          const voiceId =
+            prov === primaryProvider &&
+            cloudVoiceRef.current &&
+            listCloudVoices(prov).some((v) => v.id === cloudVoiceRef.current)
+              ? cloudVoiceRef.current
+              : defaultCloudVoice(prov, genderRef.current).id;
+          try {
+            const blob = await cacheRef.current.get(prov, voiceId, text, cloudKeysRef.current);
+            return { blob, provider: prov, voiceId };
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr ?? new CloudNarrationError('Studio voice could not load.', null);
       };
 
-      utterance.onend = () => {
-        if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
-        // Brief breath pause so music swells softly between sentences
-        playerRef.current?.setDucked(false);
-        pauseTimerRef.current = window.setTimeout(() => {
+      void tryProviders()
+        .then(async ({ blob, provider: usedProvider, voiceId: usedVoice }) => {
           if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
-          goNext();
-        }, 320);
-      };
 
-      utterance.onerror = (ev) => {
-        if (sessionTokenRef.current !== token) return;
-        if (ev.error === 'canceled' || ev.error === 'interrupted') return;
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-        playerRef.current?.setDucked(false);
-        setStatusMessage('Tap Play to resume narration.');
-      };
+          if (usedProvider !== providerRef.current) {
+            setActiveProvider(usedProvider);
+            providerRef.current = usedProvider;
+            setCloudVoiceId(usedVoice);
+            cloudVoiceRef.current = usedVoice;
+          }
 
-      window.speechSynthesis.speak(utterance);
+          prefetchAhead(usedProvider, usedVoice, targetChIdx, clampedBlk);
+
+          if (narratorUrlRef.current) URL.revokeObjectURL(narratorUrlRef.current);
+          const url = URL.createObjectURL(blob);
+          narratorUrlRef.current = url;
+          narratorAudio.src = url;
+          narratorAudio.playbackRate = rateRef.current;
+
+          narratorAudio.onended = () => {
+            if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
+            playerRef.current?.setDucked(false);
+            pauseTimerRef.current = window.setTimeout(() => {
+              if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
+              goNext();
+            }, 220);
+          };
+
+          // Never auto-skip on error (prevents runaway jump to 100%)
+          narratorAudio.onerror = () => {
+            if (sessionTokenRef.current !== token) return;
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            setIsBuffering(false);
+            playerRef.current?.setDucked(false);
+            setStatusMessage('Studio audio paused. Tap Listen to retry.');
+          };
+
+          await narratorAudio.play();
+          if (sessionTokenRef.current !== token) return;
+          setIsBuffering(false);
+          playerRef.current?.setDucked(true);
+        })
+        .catch((err: unknown) => {
+          if (sessionTokenRef.current !== token) return;
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+          setIsBuffering(false);
+          playerRef.current?.setDucked(false);
+          const detail = err instanceof Error ? err.message : 'Studio voice request failed.';
+          const status = err instanceof CloudNarrationError ? err.status : null;
+          if (status === 401 || status === 403) {
+            setStatusMessage('Studio voice key was rejected. Check your Pollinations or Gemini key in Settings.');
+          } else if (status === 402 || status === 429) {
+            setStatusMessage('Studio voice provider is rate-limited right now. Wait a few seconds and tap Listen.');
+          } else {
+            setStatusMessage(`Studio voice error: ${detail}`);
+          }
+        });
     },
-    [chapters, speechSupported, stopSpeechOnly, prefetchAhead],
+    [chapters, stopSpeechOnly, prefetchAhead],
   );
+
+  // React to explicit "Listen from here" or page-sync targets from ReaderView
+  useEffect(() => {
+    if (!startTarget || lastHandledNonceRef.current === startTarget.nonce) return;
+    if (!chapters[startTarget.chapterArrayIdx]) return;
+    lastHandledNonceRef.current = startTarget.nonce;
+
+    setChapterIdx(startTarget.chapterArrayIdx);
+    setBlockIdx(startTarget.blockIdx);
+    setStatusMessage(null);
+
+    if (startTarget.autoPlay) {
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      const narratorAudio = narratorAudioRef.current;
+      if (narratorAudio && silentUrlRef.current) {
+        narratorAudio.src = silentUrlRef.current;
+        void narratorAudio.play().catch(() => {});
+      }
+      speakFrom(startTarget.chapterArrayIdx, startTarget.blockIdx, true);
+    }
+  }, [startTarget, chapters, speakFrom]);
 
   const handleTogglePlay = useCallback(() => {
     if (chapters.length === 0) return;
@@ -480,17 +477,22 @@ export function AudiobookPlayerBar({
       return;
     }
 
+    if (availableProvidersRef.current.length === 0) {
+      setStatusMessage('Add a free Pollinations or Gemini key in Settings to use Studio voices.');
+      return;
+    }
+
     isPlayingRef.current = true;
     setIsPlaying(true);
 
-    // Unlock the narrator <audio> element inside the tap so later async plays work on iOS
+    // Unlock the narrator <audio> element inside the tap so later async plays work on iOS/Android
     const narratorAudio = narratorAudioRef.current;
-    if (engineRef.current === 'cloud' && narratorAudio && silentUrlRef.current) {
+    if (narratorAudio && silentUrlRef.current) {
       narratorAudio.src = silentUrlRef.current;
       void narratorAudio.play().catch(() => {});
     }
 
-    // Unlock audio element directly inside the click gesture for mobile browsers
+    // Unlock music audio element directly inside the click gesture
     const initialMood =
       musicModeRef.current === 'auto'
         ? detectSceneMood(currentBlockText, baselineMoodRef.current).mood
@@ -542,6 +544,28 @@ export function AudiobookPlayerBar({
     [chapters, chapterIdx, blockIdx, blocks.length, speakFrom],
   );
 
+  const handleScrubBlock = useCallback(
+    (nextBlk: number) => {
+      const clamped = Math.max(0, Math.min(Math.max(0, blocks.length - 1), nextBlk));
+      setBlockIdx(clamped);
+      if (isPlayingRef.current) {
+        speakFrom(chapterIdx, clamped, false);
+      }
+    },
+    [blocks.length, chapterIdx, speakFrom],
+  );
+
+  const handleSyncToPage = useCallback(() => {
+    const loc = onRequestSyncToPage?.();
+    if (!loc) return;
+    setChapterIdx(loc.chapterArrayIdx);
+    setBlockIdx(loc.blockIdx);
+    setStatusMessage(null);
+    if (isPlayingRef.current) {
+      speakFrom(loc.chapterArrayIdx, loc.blockIdx, false);
+    }
+  }, [onRequestSyncToPage, speakFrom]);
+
   const handleJumpChapter = useCallback(
     (delta: number) => {
       const nextCh = Math.max(0, Math.min(chapters.length - 1, chapterIdx + delta));
@@ -582,35 +606,25 @@ export function AudiobookPlayerBar({
       setRate(nextRate);
       rateRef.current = nextRate;
       onSavePrefs?.({ rate: nextRate });
-      // Cloud clips speed up in place without re-fetching
-      if (engineRef.current === 'cloud' && narratorAudioRef.current) {
+      if (narratorAudioRef.current) {
         narratorAudioRef.current.playbackRate = nextRate;
-        return;
-      }
-      if (isPlayingRef.current) {
-        speakFrom(chapterIdx, blockIdx, false);
       }
     },
-    [chapterIdx, blockIdx, speakFrom, onSavePrefs],
+    [onSavePrefs],
   );
 
   const handleGenderChange = useCallback(
     (nextGender: NarratorGender) => {
       setNarratorGender(nextGender);
       genderRef.current = nextGender;
-      const available = listNarratorVoices();
-      const picked = pickNarratorVoiceByGender(available, nextGender);
-      const nextUri = picked.voice?.voiceURI ?? '';
-      setSelectedVoiceUri(nextUri);
-      voiceUriRef.current = nextUri;
-      const provider = cloudProviderRef.current;
+      const prov = providerRef.current;
       let nextCloud = cloudVoiceRef.current;
-      if (provider) {
-        nextCloud = defaultCloudVoice(provider, nextGender).id;
+      if (prov) {
+        nextCloud = defaultCloudVoice(prov, nextGender).id;
         setCloudVoiceId(nextCloud);
         cloudVoiceRef.current = nextCloud;
       }
-      onSavePrefs?.({ gender: nextGender, deviceVoiceUri: nextUri, cloudVoiceId: nextCloud });
+      onSavePrefs?.({ gender: nextGender, cloudVoiceId: nextCloud });
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
@@ -620,15 +634,9 @@ export function AudiobookPlayerBar({
 
   const handleVoiceChange = useCallback(
     (voiceKey: string) => {
-      if (engineRef.current === 'cloud') {
-        setCloudVoiceId(voiceKey);
-        cloudVoiceRef.current = voiceKey;
-        onSavePrefs?.({ cloudVoiceId: voiceKey });
-      } else {
-        setSelectedVoiceUri(voiceKey);
-        voiceUriRef.current = voiceKey;
-        onSavePrefs?.({ deviceVoiceUri: voiceKey });
-      }
+      setCloudVoiceId(voiceKey);
+      cloudVoiceRef.current = voiceKey;
+      onSavePrefs?.({ cloudVoiceId: voiceKey });
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
@@ -636,13 +644,14 @@ export function AudiobookPlayerBar({
     [chapterIdx, blockIdx, speakFrom, onSavePrefs],
   );
 
-  const handleEngineChange = useCallback(
-    (nextEngine: NarratorEngine) => {
-      if (nextEngine === 'cloud' && !cloudProviderRef.current) return;
-      setEngine(nextEngine);
-      engineRef.current = nextEngine;
-      setStatusMessage(null);
-      onSavePrefs?.({ preferredEngine: nextEngine });
+  const handleSwitchProvider = useCallback(
+    (nextProv: CloudVoiceProvider) => {
+      setActiveProvider(nextProv);
+      providerRef.current = nextProv;
+      const nextVoice = defaultCloudVoice(nextProv, genderRef.current).id;
+      setCloudVoiceId(nextVoice);
+      cloudVoiceRef.current = nextVoice;
+      onSavePrefs?.({ cloudVoiceId: nextVoice });
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
@@ -651,8 +660,8 @@ export function AudiobookPlayerBar({
   );
 
   const cloudVoiceOptions = useMemo(
-    () => (cloudProvider ? listCloudVoices(cloudProvider, narratorGender) : []),
-    [cloudProvider, narratorGender],
+    () => (activeProvider ? listCloudVoices(activeProvider, narratorGender) : []),
+    [activeProvider, narratorGender],
   );
 
   // Wire OS lock-screen & headphone controls via Media Session API
@@ -696,7 +705,7 @@ export function AudiobookPlayerBar({
       transition={{ type: 'spring', stiffness: 320, damping: 30 }}
       className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-2xl px-2.5 pb-2.5 pb-safe sm:px-4"
     >
-      {/* Expanded Vibe & Audio Mixer Drawer */}
+      {/* Expanded Vibe & Studio Voice Mixer Drawer */}
       <AnimatePresence>
         {showMixer && (
           <motion.div
@@ -835,47 +844,35 @@ export function AudiobookPlayerBar({
               </div>
             </div>
 
-            {/* Narrator Engine (Studio cloud voice vs phone voice) */}
-            <div className="mt-3 border-t border-white/10 pt-3">
-              <div className="flex items-center justify-between gap-2">
+            {/* Studio Provider Switcher (when both Pollinations and Gemini keys are saved) */}
+            {availableProviders.length > 1 && (
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
-                  Voice quality
+                  Studio Engine
                 </span>
                 <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-0.5">
-                  <button
-                    type="button"
-                    disabled={!cloudProvider}
-                    onClick={() => handleEngineChange('cloud')}
-                    className={`rounded-full px-3 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
-                      engine === 'cloud' ? 'bg-[#E8CA68] text-black' : 'text-white/75 hover:text-white'
-                    }`}
-                  >
-                    Studio
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleEngineChange('device')}
-                    className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
-                      engine === 'device' ? 'bg-[#E8CA68] text-black' : 'text-white/75 hover:text-white'
-                    }`}
-                  >
-                    Phone
-                  </button>
+                  {availableProviders.map((prov) => (
+                    <button
+                      key={prov}
+                      type="button"
+                      onClick={() => handleSwitchProvider(prov)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
+                        activeProvider === prov
+                          ? 'bg-[#E8CA68] text-black'
+                          : 'text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {prov}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-white/50">
-                {cloudProvider
-                  ? engine === 'cloud'
-                    ? `Studio voices stream from ${cloudProvider === 'pollinations' ? 'Pollinations' : 'Gemini'} and sound the same on every phone.`
-                    : 'Phone voice uses whatever voices your device has installed.'
-                  : 'Add a free Pollinations key (or a Gemini key) in Settings to unlock Studio voices that sound the same on every phone.'}
-              </p>
-            </div>
+            )}
 
             {/* Narrator Gender (Female / Male) */}
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
               <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
-                Narrator
+                Studio Narrator
               </span>
               <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-0.5">
                 {(['female', 'male'] as NarratorGender[]).map((g) => (
@@ -895,9 +892,9 @@ export function AudiobookPlayerBar({
               </div>
             </div>
 
-            {/* Narrator Voice + Chapter Jump */}
+            {/* Studio Voice Selector + Chapter Jump */}
             <div className="mt-3 flex flex-col gap-2.5 border-t border-white/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              {engine === 'cloud' && cloudVoiceOptions.length > 0 ? (
+              {cloudVoiceOptions.length > 0 ? (
                 <label className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-white/55">
                     Voice
@@ -914,23 +911,10 @@ export function AudiobookPlayerBar({
                     ))}
                   </select>
                 </label>
-              ) : genderFilteredVoices.length > 0 && (
-                <label className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-white/55">
-                    Voice
-                  </span>
-                  <select
-                    value={selectedVoiceUri}
-                    onChange={(e) => handleVoiceChange(e.target.value)}
-                    className="min-w-0 flex-1 truncate rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#E8CA68]"
-                  >
-                    {genderFilteredVoices.slice(0, 20).map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI} className="bg-[#0B0B0E] text-white">
-                        {formatVoiceDisplayName(v)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              ) : (
+                <p className="text-[11px] text-white/55">
+                  Add a free Pollinations or Gemini key in Settings to unlock Studio voices.
+                </p>
               )}
 
               {chapters.length > 1 && (
@@ -962,16 +946,8 @@ export function AudiobookPlayerBar({
 
       {/* Compact Story Audiobook Mini-Player Dock */}
       <div className="overflow-hidden rounded-3xl border border-white/15 bg-[#0B0B0E]/95 text-[#F2EFE8] shadow-popover backdrop-blur-xl">
-        {/* Thin chapter progress hairline */}
-        <div className="h-0.5 w-full bg-white/10">
-          <div
-            className="h-full bg-[#E8CA68] transition-all duration-300"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-
         <div className="px-4 py-3">
-          {/* Top line: Chapter label + Live spoken line */}
+          {/* Top line: Chapter label + Sync to Page + Close */}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
@@ -981,11 +957,22 @@ export function AudiobookPlayerBar({
                     ? `${activeChapter.title} · ${progressPct}%`
                     : 'Loading chapters...'}
                 </p>
+                {onRequestSyncToPage && (
+                  <button
+                    type="button"
+                    onClick={handleSyncToPage}
+                    title="Jump narration to what is visible on screen"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E8CA68]/30 bg-[#E8CA68]/10 px-2 py-0.5 font-mono text-[9px] text-[#E8CA68] transition hover:bg-[#E8CA68]/20"
+                  >
+                    <LocateFixed className="h-2.5 w-2.5" />
+                    <span>My spot</span>
+                  </button>
+                )}
               </div>
               <p className="mt-1 line-clamp-2 font-serif text-xs leading-relaxed text-white/90">
                 {chapters.length === 0
-                  ? 'Preparing chapters for story narration...'
-                  : statusMessage || currentBlockText || 'Tap Play to listen with vibe-matched music.'}
+                  ? 'Preparing chapters for Studio narration...'
+                  : statusMessage || currentBlockText || 'Tap Listen or select any line in the book to start here.'}
               </p>
             </div>
 
@@ -999,8 +986,23 @@ export function AudiobookPlayerBar({
             </button>
           </div>
 
+          {/* Interactive Chapter Position Scrubber (drag to any spot instantly) */}
+          {blocks.length > 1 && (
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={blocks.length - 1}
+                value={blockIdx}
+                onChange={(e) => handleScrubBlock(Number(e.target.value))}
+                aria-label="Chapter narration position"
+                className="fr-slider w-full"
+              />
+            </div>
+          )}
+
           {/* Bottom row: Vibe Pill + Transport Controls + Mixer Toggle */}
-          <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div className="mt-2 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowMixer((v) => !v)}

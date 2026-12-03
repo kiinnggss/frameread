@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bookmark, BookmarkCheck, Loader2, ScanEye, Volume2, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Headphones, Loader2, ScanEye, Volume2, X } from 'lucide-react';
 import { lookupWordInContext } from '../services/dictionaryService';
 import type { DictionaryEntry, SelectionContext } from '../types';
 
@@ -9,6 +9,7 @@ interface DictionaryPopoverProps {
   isWordSaved: (word: string) => boolean;
   onSaveWord: (entry: DictionaryEntry, sentence: string) => Promise<void>;
   onCheckBookEntity?: (word: string) => void;
+  onListenFromHere?: (sentence: string) => void;
   onClose: () => void;
 }
 
@@ -17,6 +18,7 @@ export function DictionaryPopover({
   isWordSaved,
   onSaveWord,
   onCheckBookEntity,
+  onListenFromHere,
   onClose,
 }: DictionaryPopoverProps) {
   const [entry, setEntry] = useState<DictionaryEntry | null>(null);
@@ -238,20 +240,33 @@ export function DictionaryPopover({
           )}
         </div>
 
-        {/* Footer: Check Book Entity + Save Word + Attribution */}
+        {/* Footer: Listen from here + Check Book Entity + Save Word */}
         <div className="mt-3 space-y-2 border-t border-paper-hairline pt-2.5">
-          {onCheckBookEntity && (
-            <button
-              type="button"
-              onClick={() => onCheckBookEntity(selection.text)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-paper-accent/30 bg-paper-accentSoft/40 px-3 py-1.5 text-xs font-medium text-paper-accent transition hover:bg-paper-accentSoft"
-            >
-              <ScanEye className="h-3.5 w-3.5" />
-              <span>
-                Character or place? Check book for &ldquo;
-                {selection.text.replace(/^[^a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+$/g, '')}&rdquo;
-              </span>
-            </button>
+          {(onListenFromHere || onCheckBookEntity) && (
+            <div className="flex flex-wrap gap-1.5">
+              {onListenFromHere && (
+                <button
+                  type="button"
+                  onClick={() => onListenFromHere(selection.sentence || selection.text)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+                >
+                  <Headphones className="h-3.5 w-3.5 text-paper-accent" />
+                  <span>Listen from here</span>
+                </button>
+              )}
+              {onCheckBookEntity && (
+                <button
+                  type="button"
+                  onClick={() => onCheckBookEntity(selection.text)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-accent/30 bg-paper-accentSoft/40 px-3 py-1.5 text-xs font-medium text-paper-accent transition hover:bg-paper-accentSoft"
+                >
+                  <ScanEye className="h-3.5 w-3.5" />
+                  <span>
+                    Check book
+                  </span>
+                </button>
+              )}
+            </div>
           )}
 
           <div className="flex items-center justify-between gap-2">

@@ -200,3 +200,82 @@ export function pickBestNarratorVoice(voices?: SpeechSynthesisVoice[]): SpeechSy
       : listNarratorVoices();
   return list[0] ?? voices?.[0] ?? null;
 }
+
+export interface NarrationLocationMatch {
+  chapterArrayIdx: number;
+  blockIdx: number;
+}
+
+function normalizeMatchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Find the exact (chapterArrayIdx, blockIdx) matching a tapped word/sentence
+ * or the currently visible viewport snippet in the book.
+ */
+export function findNarrationPositionForText(
+  chapters: Array<{ index: number; text: string }>,
+  snippet: string,
+  preferredSpineChapter: number,
+  maxChars = 280,
+): NarrationLocationMatch {
+  if (chapters.length === 0) return { chapterArrayIdx: 0, blockIdx: 0 };
+
+  // Find the chapter array index matching the reader's current spine index
+  let preferredArrIdx = chapters.findIndex((c) => c.index === preferredSpineChapter);
+  if (preferredArrIdx < 0) {
+    preferredArrIdx = Math.max(0, Math.min(chapters.length - 1, preferredSpineChapter));
+  }
+
+  const needle = normalizeMatchText(snippet);
+  if (needle.length < 3) {
+    return { chapterArrayIdx: preferredArrIdx, blockIdx: 0 };
+  }
+
+  // Search the current chapter first, then neighboring chapters, then the rest
+  const searchOrder = [
+    preferredArrIdx,
+    ...chapters.map((_, i) => i).filter((i) => i !== preferredArrIdx),
+  ];
+
+  // 1) Exact normalized substring match (best for tapped sentences or visible paragraphs)
+  const shortNeedle = needle.slice(0, 72);
+  for (const chIdx of searchOrder) {
+    const blocks = splitChapterIntoNarratableBlocks(chapters[chIdx].text, maxChars);
+    for (let b = 0; b < blocks.length; b++) {
+      const hay = normalizeMatchText(blocks[b]);
+      if (hay.includes(shortNeedle) || (shortNeedle.length >= 16 && hay.includes(shortNeedle.slice(0, 32)))) {
+        return { chapterArrayIdx: chIdx, blockIdx: b };
+      }
+    }
+  }
+
+  // 2) Word-overlap fallback (for partial phrases or single words in the current chapter)
+  const needleWords = needle.split(' ').filter((w) => w.length >= 3).slice(0, 10);
+  if (needleWords.length > 0) {
+    const blocks = splitChapterIntoNarratableBlocks(chapters[preferredArrIdx].text, maxChars);
+    let bestBlk = 0;
+    let bestScore = 0;
+    for (let b = 0; b < blocks.length; b++) {
+      const hay = normalizeMatchText(blocks[b]);
+      let hits = 0;
+      for (const w of needleWords) {
+        if (hay.includes(w)) hits += 1;
+      }
+      if (hits > bestScore) {
+        bestScore = hits;
+        bestBlk = b;
+      }
+    }
+    if (bestScore > 0) {
+      return { chapterArrayIdx: preferredArrIdx, blockIdx: bestBlk };
+    }
+  }
+
+  return { chapterArrayIdx: preferredArrIdx, blockIdx: 0 };
+}
