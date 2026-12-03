@@ -392,7 +392,12 @@ export function App() {
   return (
     <div className="paper-grain min-h-screen bg-[#060608] text-paper-ink">
       {!bootReady ? (
-        <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#060608] text-white">
+        <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3.5 bg-[#060608] text-white">
+          <img
+            src={`${import.meta.env.BASE_URL}favicon.svg`}
+            alt="FrameRead"
+            className="h-14 w-14 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] ring-1 ring-[#E8CA68]/25"
+          />
           <span className="font-sans text-sm font-semibold tracking-[0.28em] text-white/90">
             FRAMEREAD
           </span>
