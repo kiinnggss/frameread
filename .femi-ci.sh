@@ -68,7 +68,14 @@ if (!html.includes("viewport-fit=cover")) {
   throw new Error("dist/index.html missing mobile viewport-fit=cover");
 }
 
-console.log("PWA manifest, custom Service Worker, icons, and HTML viewport checks passed.");
+for (const mood of ["warm", "mystery", "dread", "action", "melancholy", "wonder"]) {
+  const audioFile = path.join(distDir, "audio", `mood-${mood}.mp3`);
+  if (!fs.existsSync(audioFile) || fs.statSync(audioFile).size < 10000) {
+    throw new Error(`Missing or empty mood audio loop in dist: ${audioFile}`);
+  }
+}
+
+console.log("PWA manifest, custom Service Worker, icons, mood audio loops, and HTML viewport checks passed.");
 '
 echo "::endgroup::"
 
@@ -257,6 +264,31 @@ if command -v google-chrome >/dev/null 2>&1; then
     if (readerState.scrollWidth > readerState.innerWidth + 1) {
       throw new Error(`Reader mobile overflow: scrollWidth=${readerState.scrollWidth} > innerWidth=${readerState.innerWidth}`);
     }
+
+    // Open Story Audiobook dock via headphones button and verify Auto · Mystery vibe pill renders
+    await evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Toggle Story Audiobook player");
+      if (!btn) throw new Error("Audiobook headphones button not found");
+      btn.click();
+    })()`);
+
+    let audioDockOk = false;
+    for (let i = 0; i < 16; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const text = await evalJs(`(() => document.body.innerText || "")()`);
+      if (text.includes("Listen") && text.includes("Auto")) {
+        audioDockOk = true;
+        break;
+      }
+    }
+    if (!audioDockOk) {
+      throw new Error("Story Audiobook dock did not open with Listen + Auto vibe controls.");
+    }
+    await evalJs(`(() => {
+      const closeBtn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Close audiobook player");
+      if (closeBtn) closeBtn.click();
+    })()`);
+    console.log("Story Audiobook + Vibe Soundtrack dock verified.");
 
     // Single-tap an entity link inside iframe and verify Entity X-Ray Sheet opens with clothes/context
     await evalJs(`(() => {

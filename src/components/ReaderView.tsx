@@ -5,6 +5,7 @@ import {
   BookMarked,
   ChevronLeft,
   ChevronRight,
+  Headphones,
   List,
   Loader2,
   ScanEye,
@@ -56,6 +57,7 @@ import type {
   TocItem,
   TypographySettings,
 } from '../types';
+import { AudiobookPlayerBar } from './AudiobookPlayerBar';
 import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
 import { DictionaryPopover } from './DictionaryPopover';
 import { EntityXRaySheet } from './EntityXRaySheet';
@@ -104,7 +106,9 @@ export function ReaderView({
   const [showTypography, setShowTypography] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [showAudiobook, setShowAudiobook] = useState(false);
   const [companionTab, setCompanionTab] = useState<CompanionTab | null>(null);
+  const [bookChapters, setBookChapters] = useState<ChapterTextSlice[]>([]);
 
   const [selection, setSelection] = useState<SelectionContext | null>(null);
   const [visualizeExcerpt, setVisualizeExcerpt] = useState<string | null>(null);
@@ -211,9 +215,13 @@ export function ReaderView({
         setStoryBible(existingBible ?? null);
         setStoryEntities(existingEntities);
         chaptersRef.current = [];
+        setBookChapters([]);
         void getCachedBookChapters(book.id, fileBlob, book.format)
           .then((slices) => {
-            if (active) chaptersRef.current = slices;
+            if (active) {
+              chaptersRef.current = slices;
+              setBookChapters(slices);
+            }
           })
           .catch(() => {});
       })
@@ -645,6 +653,23 @@ export function ReaderView({
               <div className="relative flex shrink-0 items-center gap-1">
                 <button
                   type="button"
+                  onClick={() => {
+                    setShowTypography(false);
+                    setShowAudiobook((v) => !v);
+                  }}
+                  title={showAudiobook ? 'Hide Story Audiobook' : 'Listen with Story Soundtrack'}
+                  aria-label="Toggle Story Audiobook player"
+                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
+                    showAudiobook
+                      ? 'bg-paper-accentSoft text-paper-accent'
+                      : 'text-paper-muted hover:bg-paper-surface hover:text-paper-ink'
+                  }`}
+                >
+                  <Headphones className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => onXrayEnabledChange(!xrayEnabled)}
                   title={xrayEnabled ? 'Entity X-Ray links ON' : 'Entity X-Ray links OFF'}
                   aria-label="Toggle Entity X-Ray links"
@@ -786,7 +811,7 @@ export function ReaderView({
 
       {/* Auto-hiding Bottom Scrubber */}
       <AnimatePresence>
-        {chromeVisible && (
+        {chromeVisible && !showAudiobook && (
           <motion.footer
             initial={{ y: 84, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -878,6 +903,21 @@ export function ReaderView({
               </button>
             </div>
           </motion.footer>
+        )}
+      </AnimatePresence>
+
+      {/* Story Audiobook + Vibe-Matched Soundtrack Dock */}
+      <AnimatePresence>
+        {showAudiobook && (
+          <AudiobookPlayerBar
+            bookTitle={book.title}
+            bookAuthor={book.author}
+            coverDataUrl={book.coverDataUrl}
+            chapters={bookChapters}
+            currentChapter={currentChapter}
+            world={storyBible?.world ?? null}
+            onClose={() => setShowAudiobook(false)}
+          />
         )}
       </AnimatePresence>
 

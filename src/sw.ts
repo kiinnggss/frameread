@@ -34,6 +34,14 @@ registerRoute(
   }),
 );
 
+// Lazy-cache streamed audiobook mood loops on first play for offline listening
+registerRoute(
+  ({ url }) => url.pathname.includes('/audio/') && url.pathname.endsWith('.mp3'),
+  new CacheFirst({
+    cacheName: 'frameread-audio-loops',
+  }),
+);
+
 function openFrameReadDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);

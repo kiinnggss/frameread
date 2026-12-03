@@ -13,6 +13,8 @@ export interface TypographySettings {
 
 export type PromptProvider = 'gemini' | 'groq';
 
+export type StoryMood = 'warm' | 'mystery' | 'dread' | 'action' | 'melancholy' | 'wonder';
+
 export interface AppSettings {
   theme: ReaderTheme;
   typography: TypographySettings;

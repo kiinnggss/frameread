@@ -1,0 +1,730 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Headphones,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  listNarratorVoices,
+  pickBestNarratorVoice,
+  splitChapterIntoNarratableBlocks,
+} from '../services/audiobookService';
+import {
+  detectSceneMood,
+  DualDeckMoodPlayer,
+  inferBookBaselineMood,
+  STORY_MOOD_LIST,
+  STORY_MOODS,
+} from '../services/moodMusicService';
+import type { ChapterTextSlice } from '../services/storyBibleService';
+import type { BookWorldBible, StoryMood } from '../types';
+
+interface AudiobookPlayerBarProps {
+  bookTitle: string;
+  bookAuthor: string;
+  coverDataUrl: string | null;
+  chapters: ChapterTextSlice[];
+  currentChapter: number;
+  world: BookWorldBible | null;
+  onClose: () => void;
+}
+
+const SPEED_OPTIONS = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
+
+export function AudiobookPlayerBar({
+  bookTitle,
+  bookAuthor,
+  coverDataUrl,
+  chapters,
+  currentChapter,
+  world,
+  onClose,
+}: AudiobookPlayerBarProps) {
+  const speechSupported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+
+  const safeInitialChapter = Math.max(0, Math.min(chapters.length - 1, currentChapter));
+  const [chapterIdx, setChapterIdx] = useState(safeInitialChapter);
+  const [blockIdx, setBlockIdx] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [showMixer, setShowMixer] = useState(false);
+
+  const baselineMood = useMemo(
+    () => inferBookBaselineMood(world, bookTitle, chapters[safeInitialChapter]?.text ?? ''),
+    [world, bookTitle, chapters, safeInitialChapter],
+  );
+
+  const [musicMode, setMusicMode] = useState<'auto' | 'off' | StoryMood>('auto');
+  const [activeMood, setActiveMood] = useState<StoryMood>(baselineMood);
+  const [musicVolume, setMusicVolume] = useState(0.35); // UI 0..1 mapped to safe 0..0.65 gain
+  const [rate, setRate] = useState(1.0);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const playerRef = useRef<DualDeckMoodPlayer | null>(null);
+  const sessionTokenRef = useRef(0);
+  const pauseTimerRef = useRef<number | null>(null);
+  const isPlayingRef = useRef(false);
+  const rateRef = useRef(rate);
+  const voiceUriRef = useRef(selectedVoiceUri);
+  const musicModeRef = useRef(musicMode);
+  const baselineMoodRef = useRef(baselineMood);
+
+  rateRef.current = rate;
+  voiceUriRef.current = selectedVoiceUri;
+  musicModeRef.current = musicMode;
+  baselineMoodRef.current = baselineMood;
+
+  const activeChapter = chapters[chapterIdx] ?? null;
+  const blocks = useMemo(
+    () => (activeChapter ? splitChapterIntoNarratableBlocks(activeChapter.text) : []),
+    [activeChapter],
+  );
+  const currentBlockText = blocks[blockIdx] ?? '';
+  const progressPct = blocks.length > 0 ? Math.round(((blockIdx + 1) / blocks.length) * 100) : 0;
+
+  // Keep baseline mood synced if World Bible arrives after opening player
+  useEffect(() => {
+    if (musicMode === 'auto' && !isPlaying) {
+      setActiveMood(baselineMood);
+    }
+  }, [baselineMood, musicMode, isPlaying]);
+
+  // Initialize DualDeckMoodPlayer once and clean up everything on unmount
+  useEffect(() => {
+    const player = new DualDeckMoodPlayer({ cooldownMs: 45_000, crossfadeMs: 3_200 });
+    player.setMasterVolume(0.35 * 0.65);
+    playerRef.current = player;
+
+    return () => {
+      sessionTokenRef.current += 1;
+      if (pauseTimerRef.current !== null) {
+        window.clearTimeout(pauseTimerRef.current);
+      }
+      if (speechSupported) {
+        window.speechSynthesis.cancel();
+      }
+      player.dispose();
+      playerRef.current = null;
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none';
+      }
+    };
+  }, [speechSupported]);
+
+  // Load device speech voices (Chrome loads them asynchronously via voiceschanged)
+  useEffect(() => {
+    if (!speechSupported) return;
+    const syncVoices = () => {
+      const list = listNarratorVoices();
+      setVoices(list);
+      setSelectedVoiceUri((prev) => {
+        if (prev && list.some((v) => v.voiceURI === prev)) return prev;
+        return pickBestNarratorVoice(list)?.voiceURI ?? '';
+      });
+    };
+    syncVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, [speechSupported]);
+
+  // Sync music volume slider to DualDeckMoodPlayer
+  useEffect(() => {
+    playerRef.current?.setMasterVolume(musicVolume * 0.65);
+  }, [musicVolume]);
+
+  const stopSpeechOnly = useCallback(() => {
+    sessionTokenRef.current += 1;
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+    if (speechSupported) {
+      window.speechSynthesis.cancel();
+    }
+  }, [speechSupported]);
+
+  const speakFrom = useCallback(
+    (targetChIdx: number, targetBlkIdx: number, forceMusicStart = false) => {
+      const ch = chapters[targetChIdx];
+      if (!ch) {
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        playerRef.current?.pause();
+        return;
+      }
+
+      const chBlocks = splitChapterIntoNarratableBlocks(ch.text);
+      if (chBlocks.length === 0) {
+        // Skip empty chapters automatically
+        if (targetChIdx + 1 < chapters.length) {
+          setChapterIdx(targetChIdx + 1);
+          setBlockIdx(0);
+          speakFrom(targetChIdx + 1, 0, forceMusicStart);
+        } else {
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+          playerRef.current?.pause();
+        }
+        return;
+      }
+
+      const clampedBlk = Math.max(0, Math.min(chBlocks.length - 1, targetBlkIdx));
+      const text = chBlocks[clampedBlk];
+
+      setChapterIdx(targetChIdx);
+      setBlockIdx(clampedBlk);
+      setStatusMessage(null);
+
+      // Update vibe-matched background music
+      const mode = musicModeRef.current;
+      if (mode === 'off') {
+        playerRef.current?.pause();
+      } else {
+        const desiredMood =
+          mode === 'auto'
+            ? detectSceneMood(text, baselineMoodRef.current).mood
+            : mode;
+        void playerRef.current?.playMood(desiredMood, { force: forceMusicStart || mode !== 'auto' }).then((switched) => {
+          if (switched || forceMusicStart || mode !== 'auto') {
+            setActiveMood(desiredMood);
+          }
+        });
+      }
+
+      if (!speechSupported) {
+        setStatusMessage('Voice narration is unavailable on this browser, playing story soundtrack only.');
+        return;
+      }
+
+      stopSpeechOnly();
+      const token = sessionTokenRef.current;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = rateRef.current;
+      utterance.pitch = 1.0;
+
+      const availableVoices = listNarratorVoices();
+      const chosen =
+        availableVoices.find((v) => v.voiceURI === voiceUriRef.current) ??
+        pickBestNarratorVoice(availableVoices);
+      if (chosen) {
+        utterance.voice = chosen;
+        utterance.lang = chosen.lang;
+      }
+
+      utterance.onstart = () => {
+        if (sessionTokenRef.current !== token) return;
+        playerRef.current?.setDucked(true);
+      };
+
+      utterance.onend = () => {
+        if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
+        // Brief breath pause so music swells softly between sentences
+        playerRef.current?.setDucked(false);
+        pauseTimerRef.current = window.setTimeout(() => {
+          if (sessionTokenRef.current !== token || !isPlayingRef.current) return;
+          if (clampedBlk + 1 < chBlocks.length) {
+            speakFrom(targetChIdx, clampedBlk + 1, false);
+          } else if (targetChIdx + 1 < chapters.length) {
+            speakFrom(targetChIdx + 1, 0, false);
+          } else {
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            playerRef.current?.pause();
+          }
+        }, 320);
+      };
+
+      utterance.onerror = (ev) => {
+        if (sessionTokenRef.current !== token) return;
+        if (ev.error === 'canceled' || ev.error === 'interrupted') return;
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        playerRef.current?.setDucked(false);
+        setStatusMessage('Tap Play to resume narration.');
+      };
+
+      window.speechSynthesis.speak(utterance);
+    },
+    [chapters, speechSupported, stopSpeechOnly],
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    if (chapters.length === 0) return;
+
+    if (isPlayingRef.current) {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      stopSpeechOnly();
+      playerRef.current?.pause();
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+      return;
+    }
+
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+
+    // Unlock audio element directly inside the click gesture for mobile browsers
+    const initialMood =
+      musicModeRef.current === 'auto'
+        ? detectSceneMood(currentBlockText, baselineMoodRef.current).mood
+        : musicModeRef.current === 'off'
+          ? null
+          : musicModeRef.current;
+
+    if (initialMood) {
+      setActiveMood(initialMood);
+      void playerRef.current?.playMood(initialMood, { force: true });
+    }
+
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = 'playing';
+    }
+
+    speakFrom(chapterIdx, blockIdx, true);
+  }, [chapters.length, currentBlockText, chapterIdx, blockIdx, speakFrom, stopSpeechOnly]);
+
+  const handleSkip = useCallback(
+    (delta: number) => {
+      if (chapters.length === 0) return;
+      let nextCh = chapterIdx;
+      let nextBlk = blockIdx + delta;
+
+      if (nextBlk < 0) {
+        if (nextCh > 0) {
+          nextCh -= 1;
+          const prevBlocks = splitChapterIntoNarratableBlocks(chapters[nextCh].text);
+          nextBlk = Math.max(0, prevBlocks.length - 1);
+        } else {
+          nextBlk = 0;
+        }
+      } else if (nextBlk >= blocks.length) {
+        if (nextCh + 1 < chapters.length) {
+          nextCh += 1;
+          nextBlk = 0;
+        } else {
+          nextBlk = Math.max(0, blocks.length - 1);
+        }
+      }
+
+      setChapterIdx(nextCh);
+      setBlockIdx(nextBlk);
+      if (isPlayingRef.current) {
+        speakFrom(nextCh, nextBlk, false);
+      }
+    },
+    [chapters, chapterIdx, blockIdx, blocks.length, speakFrom],
+  );
+
+  const handleJumpChapter = useCallback(
+    (delta: number) => {
+      const nextCh = Math.max(0, Math.min(chapters.length - 1, chapterIdx + delta));
+      setChapterIdx(nextCh);
+      setBlockIdx(0);
+      if (isPlayingRef.current) {
+        speakFrom(nextCh, 0, false);
+      }
+    },
+    [chapters.length, chapterIdx, speakFrom],
+  );
+
+  const handleSelectMusicMode = useCallback((nextMode: 'auto' | 'off' | StoryMood) => {
+    setMusicMode(nextMode);
+    musicModeRef.current = nextMode;
+
+    if (nextMode === 'off') {
+      playerRef.current?.pause();
+      return;
+    }
+
+    const moodToPlay: StoryMood =
+      nextMode === 'auto'
+        ? detectSceneMood(currentBlockText, baselineMoodRef.current).mood
+        : nextMode;
+    setActiveMood(moodToPlay);
+    if (isPlayingRef.current) {
+      void playerRef.current?.playMood(moodToPlay, { force: true });
+    }
+  }, [currentBlockText]);
+
+  const handleRateChange = useCallback(
+    (nextRate: number) => {
+      setRate(nextRate);
+      rateRef.current = nextRate;
+      if (isPlayingRef.current) {
+        speakFrom(chapterIdx, blockIdx, false);
+      }
+    },
+    [chapterIdx, blockIdx, speakFrom],
+  );
+
+  const handleVoiceChange = useCallback(
+    (uri: string) => {
+      setSelectedVoiceUri(uri);
+      voiceUriRef.current = uri;
+      if (isPlayingRef.current) {
+        speakFrom(chapterIdx, blockIdx, false);
+      }
+    },
+    [chapterIdx, blockIdx, speakFrom],
+  );
+
+  // Wire OS lock-screen & headphone controls via Media Session API
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+    const chLabel = activeChapter?.title || `Chapter ${chapterIdx + 1}`;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: `${bookTitle} · ${chLabel}`,
+      artist: bookAuthor || 'FrameRead',
+      album: `Story Audio · ${STORY_MOODS[activeMood].label}`,
+      artwork: coverDataUrl ? [{ src: coverDataUrl, sizes: '256x256', type: 'image/jpeg' }] : [],
+    });
+
+    try {
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (!isPlayingRef.current) handleTogglePlay();
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (isPlayingRef.current) handleTogglePlay();
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => handleSkip(-1));
+      navigator.mediaSession.setActionHandler('nexttrack', () => handleSkip(1));
+      navigator.mediaSession.setActionHandler('stop', () => {
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        stopSpeechOnly();
+        playerRef.current?.stop();
+      });
+    } catch {
+      // Some mobile browsers only support a subset of MediaSession actions
+    }
+  }, [bookTitle, bookAuthor, coverDataUrl, activeChapter?.title, chapterIdx, activeMood, handleTogglePlay, handleSkip, stopSpeechOnly]);
+
+  const moodMeta = STORY_MOODS[activeMood];
+
+  return (
+    <motion.div
+      initial={{ y: 120, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      exit={{ y: 120, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 30 }}
+      className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-2xl px-2.5 pb-2.5 pb-safe sm:px-4"
+    >
+      {/* Expanded Vibe & Audio Mixer Drawer */}
+      <AnimatePresence>
+        {showMixer && (
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            className="mb-2 rounded-3xl border border-white/15 bg-[#0B0B0E]/95 p-4 text-[#F2EFE8] shadow-popover backdrop-blur-xl"
+          >
+            {/* Mood selector */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Music2 className="h-3.5 w-3.5 text-[#E8CA68]" />
+                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#E8CA68]">
+                  Story Soundtrack Vibe
+                </p>
+              </div>
+              <span className="font-mono text-[10px] text-white/45">
+                {musicMode === 'off'
+                  ? 'Music muted'
+                  : musicMode === 'auto'
+                    ? `Auto · ${moodMeta.label}`
+                    : `Locked · ${moodMeta.label}`}
+              </span>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSelectMusicMode('auto')}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                  musicMode === 'auto'
+                    ? 'bg-[#E8CA68] text-black'
+                    : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                }`}
+              >
+                Auto (Story)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectMusicMode('off')}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                  musicMode === 'off'
+                    ? 'bg-white text-black'
+                    : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                }`}
+              >
+                Off
+              </button>
+              {STORY_MOOD_LIST.map((m) => {
+                const selected = musicMode === m.id;
+                const activeInAuto = musicMode === 'auto' && activeMood === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleSelectMusicMode(m.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                      selected
+                        ? 'bg-white text-black'
+                        : activeInAuto
+                          ? 'border border-[#E8CA68]/60 bg-[#E8CA68]/15 text-[#E8CA68]'
+                          : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: m.accentHex }}
+                    />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {musicMode !== 'off' && (
+              <p className="mt-2 text-[11px] text-white/50">{moodMeta.description}</p>
+            )}
+
+            {/* Music Volume */}
+            <div className="mt-3.5 flex items-center gap-3 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={() => setMusicVolume((v) => (v > 0 ? 0 : 0.35))}
+                aria-label="Toggle music mute"
+                className="text-white/70 hover:text-white"
+              >
+                {musicVolume === 0 || musicMode === 'off' ? (
+                  <VolumeX className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-[#E8CA68]" />
+                )}
+              </button>
+              <span className="w-14 font-mono text-[10px] uppercase tracking-wider text-white/55">
+                Music
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={musicMode === 'off' ? 0 : Math.round(musicVolume * 100)}
+                onChange={(e) => {
+                  const pct = Number(e.target.value) / 100;
+                  setMusicVolume(pct);
+                  if (pct > 0 && musicMode === 'off') handleSelectMusicMode('auto');
+                }}
+                aria-label="Background music volume"
+                className="fr-slider flex-1"
+              />
+              <span className="w-8 text-right font-mono text-[10px] text-white/60">
+                {musicMode === 'off' ? '0%' : `${Math.round(musicVolume * 100)}%`}
+              </span>
+            </div>
+
+            {/* Narration Speed */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
+                Speed
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {SPEED_OPTIONS.map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => handleRateChange(sp)}
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] transition ${
+                      rate === sp
+                        ? 'bg-[#E8CA68] font-semibold text-black'
+                        : 'border border-white/15 text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {sp}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Narrator Voice + Chapter Jump */}
+            <div className="mt-3 flex flex-col gap-2.5 border-t border-white/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
+              {voices.length > 0 && (
+                <label className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-white/55">
+                    Voice
+                  </span>
+                  <select
+                    value={selectedVoiceUri}
+                    onChange={(e) => handleVoiceChange(e.target.value)}
+                    className="min-w-0 flex-1 truncate rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#E8CA68]"
+                  >
+                    {voices.slice(0, 20).map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI} className="bg-[#0B0B0E] text-white">
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {chapters.length > 1 && (
+                <div className="flex shrink-0 items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={chapterIdx <= 0}
+                    onClick={() => handleJumpChapter(-1)}
+                    className="inline-flex items-center gap-0.5 rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-white/75 transition hover:border-[#E8CA68] disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                    <span>Prev Ch</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={chapterIdx >= chapters.length - 1}
+                    onClick={() => handleJumpChapter(1)}
+                    className="inline-flex items-center gap-0.5 rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-white/75 transition hover:border-[#E8CA68] disabled:opacity-35"
+                  >
+                    <span>Next Ch</span>
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Compact Story Audiobook Mini-Player Dock */}
+      <div className="overflow-hidden rounded-3xl border border-white/15 bg-[#0B0B0E]/95 text-[#F2EFE8] shadow-popover backdrop-blur-xl">
+        {/* Thin chapter progress hairline */}
+        <div className="h-0.5 w-full bg-white/10">
+          <div
+            className="h-full bg-[#E8CA68] transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        <div className="px-4 py-3">
+          {/* Top line: Chapter label + Live spoken line */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <Headphones className="h-3 w-3 shrink-0 text-[#E8CA68]" />
+                <p className="truncate font-mono text-[10px] uppercase tracking-wider text-white/55">
+                  {activeChapter
+                    ? `${activeChapter.title} · ${progressPct}%`
+                    : 'Loading chapters...'}
+                </p>
+              </div>
+              <p className="mt-1 line-clamp-2 font-serif text-xs leading-relaxed text-white/90">
+                {chapters.length === 0
+                  ? 'Preparing chapters for story narration...'
+                  : statusMessage || currentBlockText || 'Tap Play to listen with vibe-matched music.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close audiobook player"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/50 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Bottom row: Vibe Pill + Transport Controls + Mixer Toggle */}
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMixer((v) => !v)}
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[11px] text-white/85 transition hover:border-[#E8CA68]"
+            >
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${isPlaying && musicMode !== 'off' ? 'animate-pulse' : ''}`}
+                style={{ backgroundColor: musicMode === 'off' ? '#666' : moodMeta.accentHex }}
+              />
+              <span className="truncate font-mono text-[10px]">
+                {musicMode === 'off'
+                  ? 'Music Off'
+                  : musicMode === 'auto'
+                    ? `Auto · ${moodMeta.label}`
+                    : moodMeta.label}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={chapters.length === 0}
+                onClick={() => handleSkip(-1)}
+                aria-label="Previous sentence"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white disabled:opacity-35"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={chapters.length === 0}
+                onClick={handleTogglePlay}
+                aria-label={isPlaying ? 'Pause story audio' : 'Play story audio'}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#E8CA68] px-4 text-xs font-semibold text-black shadow transition hover:opacity-90 disabled:opacity-40"
+              >
+                {chapters.length === 0 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
+                <span>{isPlaying ? 'Pause' : 'Listen'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={chapters.length === 0}
+                onClick={() => handleSkip(1)}
+                aria-label="Next sentence"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white disabled:opacity-35"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowMixer((v) => !v)}
+              aria-label="Open soundtrack and voice mixer"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                showMixer
+                  ? 'border-[#E8CA68] bg-[#E8CA68]/15 text-[#E8CA68]'
+                  : 'border-white/15 text-white/70 hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}

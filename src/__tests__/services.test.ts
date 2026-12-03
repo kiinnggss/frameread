@@ -12,6 +12,8 @@ import {
   findStoryEntityByText,
   getSpoilerSafeEntityView,
 } from '../services/storyBibleService';
+import { splitChapterIntoNarratableBlocks } from '../services/audiobookService';
+import { detectSceneMood, inferBookBaselineMood } from '../services/moodMusicService';
 import type { BookWorldBible, PinnedSceneRecord, StoryEntityRecord } from '../types';
 
 describe('dictionaryService.inferContextualPos', () => {
@@ -197,5 +199,55 @@ describe('storyBibleService', () => {
       0,
     );
     expect(ordinaryWord.isLikelyBookEntity).toBe(false);
+  });
+});
+
+describe('audiobook & moodMusicService', () => {
+  it('infers book baseline mood from World Bible and title cues', () => {
+    expect(
+      inferBookBaselineMood(
+        {
+          genre: 'Victorian Mystery',
+          eraAndTimeline: '1889',
+          regions: ['London'],
+          toneAndLighting: 'Foggy gaslight',
+          wardrobeRules: '',
+          architectureRules: '',
+          artDirectionLock: '',
+        },
+        'The Hound of the Baskervilles',
+      ),
+    ).toBe('mystery');
+
+    expect(inferBookBaselineMood(null, 'The Enchanted Forest of Wonder', 'magic stars')).toBe('wonder');
+    expect(inferBookBaselineMood(null, 'A Quiet Kitchen Afternoon')).toBe('warm');
+  });
+
+  it('detects dramatic scene mood shifts and holds baseline on neutral lines', () => {
+    const chase = detectSceneMood(
+      'He drew his sword and sprinted down the alley in a desperate fight to escape the ambush.',
+      'warm',
+    );
+    expect(chase.mood).toBe('action');
+
+    const grief = detectSceneMood(
+      'Tears fell as she stood beside the grave, overwhelmed by grief and sorrow at the farewell.',
+      'mystery',
+    );
+    expect(grief.mood).toBe('melancholy');
+
+    const neutral = detectSceneMood('He placed the teacup on the wooden table and opened the letter.', 'mystery');
+    expect(neutral.mood).toBe('mystery');
+  });
+
+  it('splits chapters into mobile-safe narration chunks without losing text', () => {
+    const text =
+      'First sentence is crisp. Second sentence keeps the pacing steady. ' +
+      'Third sentence describes a long, winding corridor lined with old portraits, velvet drapes, flickering candles, heavy oak doors, and dusty bookshelves stretching into the gloom of the manor house at midnight.';
+    const blocks = splitChapterIntoNarratableBlocks(text, 120);
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    expect(blocks.every((b) => b.length <= 120)).toBe(true);
+    expect(blocks.join(' ')).toContain('First sentence is crisp.');
+    expect(blocks.join(' ')).toContain('manor house at midnight.');
   });
 });
