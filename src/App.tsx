@@ -13,6 +13,7 @@ import {
   syncLinkedFolder,
 } from './services/filePipeline';
 import {
+  DEFAULT_AUDIOBOOK_PREFS,
   DEFAULT_SETTINGS,
   clearLinkedFolder,
   deleteBook,
@@ -24,6 +25,7 @@ import {
 } from './storage/bookStore';
 import type {
   AppSettings,
+  AudiobookPreferences,
   BookRecord,
   FolderPermissionState,
   ReaderTheme,
@@ -265,6 +267,22 @@ export function App() {
     [settings],
   );
 
+  const handleUpdateAudiobookPrefs = useCallback(
+    (patch: Partial<AudiobookPreferences>) => {
+      const next: AppSettings = {
+        ...settings,
+        audiobook: {
+          ...DEFAULT_AUDIOBOOK_PREFS,
+          ...(settings.audiobook ?? {}),
+          ...patch,
+        },
+      };
+      setSettings(next);
+      void saveSettings(next);
+    },
+    [settings],
+  );
+
   const handleCycleTheme = useCallback(() => {
     const idx = THEME_CYCLE.indexOf(settings.theme);
     const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
@@ -385,8 +403,10 @@ export function App() {
             pollinationsApiKey={settings.pollinationsApiKey}
             promptProvider={settings.promptProvider}
             promptApiKey={settings.promptApiKey}
+            audiobookPrefs={settings.audiobook}
             onThemeChange={(theme) => void handleUpdateSettings({ theme })}
             onTypographyChange={handleUpdateTypography}
+            onAudiobookPrefsChange={handleUpdateAudiobookPrefs}
             onPdfDarkInvertChange={(pdfDarkInvert) => void handleUpdateSettings({ pdfDarkInvert })}
             onXrayEnabledChange={(xrayEnabled) => void handleUpdateSettings({ xrayEnabled })}
             onBookUpdated={handleBookUpdated}

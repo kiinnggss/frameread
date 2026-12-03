@@ -176,8 +176,14 @@ function PdfPageSlot({
 
           {/* Normalized persistent highlights */}
           <div className="pointer-events-none absolute inset-0 z-[1]">
-            {highlights.map((hl) =>
-              (hl.rects ?? []).map((r, i) => (
+            {highlights.map((hl) => {
+              const fillColor =
+                hl.color === 'sage'
+                  ? 'rgba(110, 159, 123, 0.32)'
+                  : hl.color === 'violet'
+                    ? 'rgba(139, 116, 201, 0.30)'
+                    : 'rgba(217, 164, 56, 0.32)';
+              return (hl.rects ?? []).map((r, i) => (
                 <div
                   key={`${hl.id}-${i}`}
                   style={{
@@ -185,11 +191,12 @@ function PdfPageSlot({
                     top: `${r.y * 100}%`,
                     width: `${r.width * 100}%`,
                     height: `${r.height * 100}%`,
+                    backgroundColor: fillColor,
                   }}
-                  className="absolute rounded-[2px] bg-[#8B74FF]/30 mix-blend-multiply"
+                  className="absolute rounded-[2px] mix-blend-multiply"
                 />
-              )),
-            )}
+              ));
+            })}
           </div>
 
           {/* Selectable --scale-factor aligned HTML TextLayer */}

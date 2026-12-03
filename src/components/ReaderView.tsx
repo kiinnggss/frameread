@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
+  Bookmark,
   BookMarked,
   ChevronLeft,
   ChevronRight,
   Headphones,
   List,
   Loader2,
+  MoreVertical,
   ScanEye,
   Search,
   Type,
@@ -43,6 +45,7 @@ import {
   updateBookProgress,
 } from '../storage/bookStore';
 import type {
+  AudiobookPreferences,
   BookRecord,
   BookStoryBibleRecord,
   DictionaryEntry,
@@ -75,8 +78,10 @@ interface ReaderViewProps {
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
+  audiobookPrefs?: AudiobookPreferences;
   onThemeChange: (theme: ReaderTheme) => void;
   onTypographyChange: (next: TypographySettings) => void;
+  onAudiobookPrefsChange?: (patch: Partial<AudiobookPreferences>) => void;
   onPdfDarkInvertChange: (invert: boolean) => void;
   onXrayEnabledChange: (enabled: boolean) => void;
   onBookUpdated: (book: BookRecord) => void;
@@ -92,8 +97,10 @@ export function ReaderView({
   pollinationsApiKey,
   promptProvider,
   promptApiKey,
+  audiobookPrefs,
   onThemeChange,
   onTypographyChange,
+  onAudiobookPrefsChange,
   onPdfDarkInvertChange,
   onXrayEnabledChange,
   onBookUpdated,
@@ -104,11 +111,14 @@ export function ReaderView({
 
   const [chromeVisible, setChromeVisible] = useState(true);
   const [showTypography, setShowTypography] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showAudiobook, setShowAudiobook] = useState(false);
+  const [bookmarkToast, setBookmarkToast] = useState<string | null>(null);
   const [companionTab, setCompanionTab] = useState<CompanionTab | null>(null);
   const [bookChapters, setBookChapters] = useState<ChapterTextSlice[]>([]);
+  const latestCfiRef = useRef<string | null>(book.cfi);
 
   const [selection, setSelection] = useState<SelectionContext | null>(null);
   const [visualizeExcerpt, setVisualizeExcerpt] = useState<string | null>(null);
@@ -366,6 +376,7 @@ export function ReaderView({
 
   const handleEpubLocation = useCallback(
     (loc: EpubLocationState) => {
+      latestCfiRef.current = loc.cfi;
       setPercentage(loc.percentage);
       setCurrentChapter(loc.chapterIndex);
       if (loc.chapterLabel) setChapterLabel(loc.chapterLabel);
@@ -559,25 +570,64 @@ export function ReaderView({
     setPinnedScenes((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
-  const handleHighlightSelection = useCallback(async () => {
-    if (!selection) return;
+  const handleHighlightSelection = useCallback(
+    async (color: HighlightRecord['color'] = 'amber', note?: string) => {
+      if (!selection) return;
+      const record: HighlightRecord = {
+        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        bookId: book.id,
+        quote: selection.text,
+        format: book.format,
+        cfiRange: selection.cfiRange,
+        pageNumber: selection.pageNumber,
+        rects: selection.pdfRects,
+        color,
+        note,
+        createdAt: Date.now(),
+      };
+      await saveHighlight(record);
+      setHighlights((prev) => [record, ...prev]);
+      closeOverlayCleanly(() => setSelection(null));
+      if (book.format === 'epub') epub.clearSelection();
+      else pdf.clearSelection();
+    },
+    [book.id, book.format, epub, pdf, selection, closeOverlayCleanly],
+  );
+
+  const handleAddBookmark = useCallback(async () => {
+    const label =
+      book.format === 'pdf'
+        ? `Page ${pdf.pageNumber} of ${pdf.totalPages || '?'}`
+        : `${chapterLabel || `Chapter ${currentChapter + 1}`} · ${percentage}%`;
     const record: HighlightRecord = {
-      id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       bookId: book.id,
-      quote: selection.text,
+      quote: label,
       format: book.format,
-      cfiRange: selection.cfiRange,
-      pageNumber: selection.pageNumber,
-      rects: selection.pdfRects,
-      color: 'violet',
+      cfiRange: book.format === 'epub' ? (latestCfiRef.current ?? book.cfi ?? undefined) : undefined,
+      pageNumber: book.format === 'pdf' ? pdf.pageNumber : undefined,
+      color: 'amber',
+      isBookmark: true,
       createdAt: Date.now(),
     };
     await saveHighlight(record);
     setHighlights((prev) => [record, ...prev]);
-    closeOverlayCleanly(() => setSelection(null));
-    if (book.format === 'epub') epub.clearSelection();
-    else pdf.clearSelection();
-  }, [book.id, book.format, epub, pdf, selection, closeOverlayCleanly]);
+    setBookmarkToast(`Bookmarked ${label}`);
+    window.setTimeout(() => setBookmarkToast(null), 2400);
+  }, [book.id, book.format, book.cfi, pdf.pageNumber, pdf.totalPages, chapterLabel, currentChapter, percentage]);
+
+  // Estimate remaining reading time (220 words/min) from cached chapter text
+  const remainingMinutes = useMemo(() => {
+    if (bookChapters.length === 0) return null;
+    const totalWords = bookChapters.reduce(
+      (sum, ch) => sum + ch.text.split(/\s+/).filter(Boolean).length,
+      0,
+    );
+    if (totalWords < 100) return null;
+    const remainingRatio = Math.max(0, Math.min(1, (100 - percentage) / 100));
+    const mins = Math.max(1, Math.round((totalWords * remainingRatio) / 220));
+    return mins;
+  }, [bookChapters, percentage]);
 
   const handleDeleteHighlight = useCallback(async (id: string) => {
     await deleteHighlight(id);
@@ -655,6 +705,7 @@ export function ReaderView({
                   type="button"
                   onClick={() => {
                     setShowTypography(false);
+                    setShowMoreMenu(false);
                     setShowAudiobook((v) => !v);
                   }}
                   title={showAudiobook ? 'Hide Story Audiobook' : 'Listen with Story Soundtrack'}
@@ -670,22 +721,9 @@ export function ReaderView({
 
                 <button
                   type="button"
-                  onClick={() => onXrayEnabledChange(!xrayEnabled)}
-                  title={xrayEnabled ? 'Entity X-Ray links ON' : 'Entity X-Ray links OFF'}
-                  aria-label="Toggle Entity X-Ray links"
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
-                    xrayEnabled
-                      ? 'bg-paper-accentSoft text-paper-accent'
-                      : 'text-paper-muted hover:bg-paper-surface hover:text-paper-ink'
-                  }`}
-                >
-                  <ScanEye className="h-4 w-4" />
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => {
                     setShowTypography(false);
+                    setShowMoreMenu(false);
                     setShowSearch(true);
                   }}
                   aria-label="Search inside book"
@@ -694,23 +732,12 @@ export function ReaderView({
                   <Search className="h-4 w-4" />
                 </button>
 
-                {book.format === 'epub' && epub.toc.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowTypography(false);
-                      setShowToc((v) => !v);
-                    }}
-                    aria-label="Table of contents"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
-                  >
-                    <List className="h-4 w-4" />
-                  </button>
-                )}
-
                 <button
                   type="button"
-                  onClick={() => setShowTypography((v) => !v)}
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    setShowTypography((v) => !v);
+                  }}
                   aria-label="Typography and theme"
                   className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
                     showTypography
@@ -721,23 +748,97 @@ export function ReaderView({
                   <Type className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowTypography(false);
-                    setCompanionTab('words');
-                  }}
-                  aria-label="Open reading companion"
-                  className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-paper-hairline px-3 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
-                >
-                  <BookMarked className="h-3.5 w-3.5 text-paper-accent" />
-                  <span className="hidden sm:inline">Companion</span>
-                  {savedWords.length + pinnedScenes.length > 0 && (
-                    <span className="font-mono text-[10px] text-paper-muted">
-                      {savedWords.length + pinnedScenes.length}
-                    </span>
-                  )}
-                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTypography(false);
+                      setShowMoreMenu((v) => !v);
+                    }}
+                    aria-label="More reader tools"
+                    className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition ${
+                      showMoreMenu
+                        ? 'bg-paper-accentSoft text-paper-accent'
+                        : 'text-paper-muted hover:bg-paper-surface hover:text-paper-ink'
+                    }`}
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
+
+                  <AnimatePresence>
+                    {showMoreMenu && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                        transition={{ duration: 0.14 }}
+                        className="glass-surface absolute right-0 top-11 z-40 w-56 rounded-2xl border border-paper-hairline p-1.5 shadow-popover"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            void handleAddBookmark();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                        >
+                          <Bookmark className="h-3.5 w-3.5 text-paper-accent" />
+                          <span>Bookmark this spot</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            setCompanionTab('words');
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <BookMarked className="h-3.5 w-3.5 text-paper-accent" />
+                            <span>Notes &amp; Companion</span>
+                          </span>
+                          {savedWords.length + pinnedScenes.length + highlights.length > 0 && (
+                            <span className="font-mono text-[10px] text-paper-muted">
+                              {savedWords.length + pinnedScenes.length + highlights.length}
+                            </span>
+                          )}
+                        </button>
+
+                        {book.format === 'epub' && epub.toc.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreMenu(false);
+                              setShowToc(true);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                          >
+                            <List className="h-3.5 w-3.5 text-paper-muted" />
+                            <span>Table of Contents</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onXrayEnabledChange(!xrayEnabled);
+                            setShowMoreMenu(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <ScanEye className="h-3.5 w-3.5 text-paper-muted" />
+                            <span>Entity X-Ray Links</span>
+                          </span>
+                          <span className={`font-mono text-[10px] ${xrayEnabled ? 'text-paper-accent' : 'text-paper-muted'}`}>
+                            {xrayEnabled ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
             </div>
 
@@ -858,12 +959,15 @@ export function ReaderView({
                   />
                 )}
                 <div className="flex items-center justify-between font-mono text-[10px] text-paper-muted">
-                  <span>
+                  <span className="truncate">
                     {book.format === 'pdf' && pdf.totalPages > 0
                       ? `Page ${pdf.pageNumber} of ${pdf.totalPages}`
                       : chapterLabel || 'Scroll'}
                   </span>
-                  <span>{percentage}%</span>
+                  <span className="shrink-0">
+                    {remainingMinutes !== null ? `~${remainingMinutes}m left · ` : ''}
+                    {percentage}%
+                  </span>
                 </div>
               </div>
 
@@ -906,6 +1010,20 @@ export function ReaderView({
         )}
       </AnimatePresence>
 
+      {/* Brief bookmark confirmation toast */}
+      <AnimatePresence>
+        {bookmarkToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="glass-surface fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-full border border-paper-accent/40 px-4 py-1.5 font-mono text-[11px] text-paper-ink shadow-popover"
+          >
+            {bookmarkToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Story Audiobook + Vibe-Matched Soundtrack Dock */}
       <AnimatePresence>
         {showAudiobook && (
@@ -919,6 +1037,8 @@ export function ReaderView({
             pollinationsApiKey={pollinationsApiKey}
             promptProvider={promptProvider}
             promptApiKey={promptApiKey}
+            initialPrefs={audiobookPrefs}
+            onSavePrefs={onAudiobookPrefsChange}
             onClose={() => setShowAudiobook(false)}
           />
         )}
@@ -952,7 +1072,7 @@ export function ReaderView({
               setVisualizeExcerpt(selection.text);
               setSelection(null);
             }}
-            onHighlight={() => void handleHighlightSelection()}
+            onHighlight={(color, note) => void handleHighlightSelection(color, note)}
             onDismiss={() => {
               closeOverlayCleanly(() => setSelection(null));
               if (book.format === 'epub') epub.clearSelection();

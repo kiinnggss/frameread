@@ -305,38 +305,60 @@ export function CompanionDrawer({
                   </p>
                 </div>
               ) : (
-                highlights.map((hl) => (
-                  <div
-                    key={hl.id}
-                    className="group rounded-2xl border border-paper-hairline bg-paper-surface/55 p-3.5 transition hover:border-paper-accent/50"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onJumpToHighlight(hl);
-                        onClose();
-                      }}
-                      className="w-full text-left"
+                highlights.map((hl) => {
+                  const borderColor =
+                    hl.color === 'sage'
+                      ? '#6E9F7B'
+                      : hl.color === 'violet'
+                        ? '#8B74C9'
+                        : '#D9A438';
+                  return (
+                    <div
+                      key={hl.id}
+                      className="group rounded-2xl border border-paper-hairline bg-paper-surface/55 p-3.5 transition hover:border-paper-accent/50"
                     >
-                      <p className="border-l-2 border-paper-accent pl-3 font-serif text-sm leading-relaxed text-paper-ink">
-                        &ldquo;{hl.quote}&rdquo;
-                      </p>
-                    </button>
-                    <div className="mt-2.5 flex items-center justify-between">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
-                        {hl.pageNumber ? `Page ${hl.pageNumber}` : 'EPUB Passage'}
-                      </span>
                       <button
                         type="button"
-                        onClick={() => void onDeleteHighlight(hl.id)}
-                        aria-label="Delete highlight"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-bg hover:text-paper-ink"
+                        onClick={() => {
+                          onJumpToHighlight(hl);
+                          onClose();
+                        }}
+                        className="w-full text-left"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <p
+                          style={{ borderLeftColor: borderColor }}
+                          className="border-l-2 pl-3 font-serif text-sm leading-relaxed text-paper-ink"
+                        >
+                          {hl.isBookmark ? hl.quote : <>&ldquo;{hl.quote}&rdquo;</>}
+                        </p>
+                        {hl.note && (
+                          <p className="mt-1.5 pl-3 text-xs leading-relaxed text-paper-muted">
+                            {hl.note}
+                          </p>
+                        )}
                       </button>
+                      <div className="mt-2.5 flex items-center justify-between">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+                          {hl.isBookmark
+                            ? hl.pageNumber
+                              ? `Bookmark · Page ${hl.pageNumber}`
+                              : 'Bookmark'
+                            : hl.pageNumber
+                              ? `Page ${hl.pageNumber}`
+                              : 'EPUB Passage'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteHighlight(hl.id)}
+                          aria-label="Delete highlight"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-bg hover:text-paper-ink"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

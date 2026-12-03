@@ -67,6 +67,7 @@ function CoverArtwork({ book }: { book: BookRecord }) {
 
 export function LibraryView({
   books,
+  theme,
   folderPermission,
   linkedFolderName,
   syncing,
@@ -79,6 +80,8 @@ export function LibraryView({
   onImportFiles,
   onOpenSettings,
 }: LibraryViewProps) {
+  const isDarkTray = theme === 'obsidian';
+  const isSepiaTray = theme === 'sepia';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pullStartY, setPullStartY] = useState<number | null>(null);
@@ -380,16 +383,24 @@ export function LibraryView({
         )}
       </section>
 
-      {/* LOWER CRISP WHITE ROUNDED TRAY (Dribbble Screen 1 signature bottom sheet) */}
-      <section className="relative z-20 mt-auto flex-1 rounded-t-[30px] bg-white px-5 pb-16 pt-6 text-[#111114] shadow-[0_-18px_50px_rgba(0,0,0,0.45)] sm:px-8">
+      {/* LOWER THEME-AWARE ROUNDED TRAY (Warm paper / sepia / obsidian dark) */}
+      <section
+        className={`relative z-20 mt-auto flex-1 rounded-t-[30px] px-5 pb-16 pt-6 shadow-[0_-18px_50px_rgba(0,0,0,0.45)] transition-colors sm:px-8 ${
+          isDarkTray
+            ? 'border-t border-white/10 bg-[#111115] text-[#F2EFE8]'
+            : isSepiaTray
+              ? 'bg-[#F4ECD8] text-[#2C241B]'
+              : 'bg-[#FAF8F4] text-[#111114]'
+        }`}
+      >
         <div className="mx-auto max-w-5xl">
           {/* Tray Header */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5">
-              <h2 className="font-sans text-lg font-bold tracking-tight text-[#111114] sm:text-xl">
+              <h2 className="font-sans text-lg font-bold tracking-tight sm:text-xl">
                 Library Shelf
               </h2>
-              <span className="font-mono text-[11px] text-[#6E6A63]">
+              <span className={`font-mono text-[11px] ${isDarkTray ? 'text-white/50' : 'text-[#6E6A63]'}`}>
                 {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
               </span>
             </div>
@@ -399,7 +410,11 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => void onLinkFolder()}
-                  className="hidden items-center gap-1.5 rounded-full border border-[#E6E2D8] px-3 py-1.5 text-xs font-medium text-[#111114] transition hover:border-[#111114] sm:inline-flex"
+                  className={`hidden items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition sm:inline-flex ${
+                    isDarkTray
+                      ? 'border-white/15 text-white/85 hover:border-[#E8CA68] hover:text-[#E8CA68]'
+                      : 'border-[#DFD8C8] text-[#111114] hover:border-[#B5841F]'
+                  }`}
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span>Link Folder</span>
@@ -409,7 +424,11 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#111114] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2C2C32]"
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                  isDarkTray
+                    ? 'bg-[#E8CA68] text-black hover:opacity-90'
+                    : 'bg-[#111114] text-white hover:bg-[#2C2C32]'
+                }`}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Import</span>
@@ -421,13 +440,17 @@ export function LibraryView({
           {books.length > 0 && (
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7A766E]" />
+                <Search className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${isDarkTray ? 'text-white/40' : 'text-[#7A766E]'}`} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search title or author..."
-                  className="w-full rounded-full border border-[#E6E2D8] bg-[#F7F6F3] py-1.5 pl-9 pr-3 text-xs text-[#111114] placeholder:text-[#8E8A82] outline-none focus:border-[#111114]"
+                  className={`w-full rounded-full border py-1.5 pl-9 pr-3 text-xs outline-none ${
+                    isDarkTray
+                      ? 'border-white/15 bg-white/[0.05] text-white placeholder:text-white/40 focus:border-[#E8CA68]'
+                      : 'border-[#DFD8C8] bg-white/70 text-[#111114] placeholder:text-[#8E8A82] focus:border-[#B5841F]'
+                  }`}
                 />
               </div>
 
@@ -439,8 +462,12 @@ export function LibraryView({
                     onClick={() => setFormatFilter(fmt)}
                     className={`rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-wider transition ${
                       formatFilter === fmt
-                        ? 'bg-[#111114] text-white'
-                        : 'border border-[#E6E2D8] text-[#6E6A63] hover:text-[#111114]'
+                        ? isDarkTray
+                          ? 'bg-[#E8CA68] font-semibold text-black'
+                          : 'bg-[#111114] text-white'
+                        : isDarkTray
+                          ? 'border border-white/15 text-white/60 hover:text-white'
+                          : 'border border-[#DFD8C8] text-[#6E6A63] hover:text-[#111114]'
                     }`}
                   >
                     {fmt}
@@ -449,7 +476,11 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => setSortBy((s) => (s === 'recent' ? 'title' : 'recent'))}
-                  className="rounded-full border border-[#E6E2D8] px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[#6E6A63] transition hover:border-[#111114] hover:text-[#111114]"
+                  className={`rounded-full border px-3 py-1 font-mono text-[10px] uppercase tracking-wider transition ${
+                    isDarkTray
+                      ? 'border-white/15 text-white/60 hover:border-[#E8CA68] hover:text-white'
+                      : 'border-[#DFD8C8] text-[#6E6A63] hover:border-[#B5841F] hover:text-[#111114]'
+                  }`}
                 >
                   Sort: {sortBy}
                 </button>
@@ -459,11 +490,15 @@ export function LibraryView({
 
           {/* Horizontal Poster Strip on Mobile / Editorial Grid on Desktop */}
           {filteredBooks.length === 0 ? (
-            <div className="mt-6 rounded-2xl border border-dashed border-[#DFDCD4] px-6 py-12 text-center">
-              <p className="font-serif text-lg text-[#111114]">
+            <div
+              className={`mt-6 rounded-2xl border border-dashed px-6 py-12 text-center ${
+                isDarkTray ? 'border-white/15' : 'border-[#DFDCD4]'
+              }`}
+            >
+              <p className="font-serif text-lg">
                 {books.length === 0 ? 'Your shelf is quiet' : 'No matching volumes'}
               </p>
-              <p className="mx-auto mt-1 max-w-sm text-xs text-[#6E6A63]">
+              <p className={`mx-auto mt-1 max-w-sm text-xs ${isDarkTray ? 'text-white/55' : 'text-[#6E6A63]'}`}>
                 {books.length === 0
                   ? 'Import .epub or .pdf files, link your local Downloads folder, or share any book from Android.'
                   : 'Try clearing your search or format filter.'}
@@ -480,7 +515,9 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => onOpenDossier(book)}
-                      className="relative block aspect-[2/3] w-full overflow-hidden rounded-2xl border border-black/10 bg-[#F2F0EB] shadow-md transition duration-300 group-hover:-translate-y-0.5"
+                      className={`relative block aspect-[2/3] w-full overflow-hidden rounded-2xl border shadow-md transition duration-300 group-hover:-translate-y-0.5 ${
+                        isDarkTray ? 'border-white/15 bg-[#191920]' : 'border-black/10 bg-[#F2F0EB]'
+                      }`}
                     >
                       <CoverArtwork book={book} />
                       <span className="absolute right-2 top-2 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-white">
@@ -506,18 +543,30 @@ export function LibraryView({
                     onClick={() => onOpenDossier(book)}
                     className="mt-2.5 text-left"
                   >
-                    <h3 className="line-clamp-2 font-sans text-xs font-semibold leading-snug text-[#111114] group-hover:text-[#5B3DF5] sm:text-sm">
+                    <h3
+                      className={`line-clamp-2 font-sans text-xs font-semibold leading-snug transition sm:text-sm ${
+                        isDarkTray
+                          ? 'text-[#F2EFE8] group-hover:text-[#E8CA68]'
+                          : 'text-[#111114] group-hover:text-[#B5841F]'
+                      }`}
+                    >
                       {book.title}
                     </h3>
-                    <p className="mt-0.5 truncate text-[11px] text-[#7A766E]">{book.author}</p>
+                    <p className={`mt-0.5 truncate text-[11px] ${isDarkTray ? 'text-white/50' : 'text-[#7A766E]'}`}>
+                      {book.author}
+                    </p>
                     <div className="mt-1.5 flex items-center gap-2">
-                      <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-[#EAE7E0]">
+                      <div
+                        className={`h-[3px] flex-1 overflow-hidden rounded-full ${
+                          isDarkTray ? 'bg-white/10' : 'bg-[#E6E0D4]'
+                        }`}
+                      >
                         <div
                           style={{ width: `${book.percentage}%` }}
-                          className="h-full rounded-full bg-[#111114]"
+                          className={`h-full rounded-full ${isDarkTray ? 'bg-[#E8CA68]' : 'bg-[#B5841F]'}`}
                         />
                       </div>
-                      <span className="font-mono text-[10px] text-[#7A766E]">
+                      <span className={`font-mono text-[10px] ${isDarkTray ? 'text-white/50' : 'text-[#7A766E]'}`}>
                         {book.percentage}%
                       </span>
                     </div>

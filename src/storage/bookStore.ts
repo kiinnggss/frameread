@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   AppSettings,
+  AudiobookPreferences,
   BookFileRecord,
   BookRecord,
   BookStoryBibleRecord,
@@ -83,6 +84,16 @@ interface FrameReadDB extends DBSchema {
   };
 }
 
+export const DEFAULT_AUDIOBOOK_PREFS: AudiobookPreferences = {
+  gender: 'female',
+  rate: 1.0,
+  musicVolume: 0.35,
+  musicMode: 'auto',
+  preferredEngine: 'cloud',
+  cloudVoiceId: '',
+  deviceVoiceUri: '',
+};
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'paper',
   typography: {
@@ -97,6 +108,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   promptProvider: 'gemini',
   promptApiKey: '',
   starterSeeded: false,
+  audiobook: { ...DEFAULT_AUDIOBOOK_PREFS },
 };
 
 let dbPromise: Promise<IDBPDatabase<FrameReadDB>> | null = null;
@@ -377,7 +389,13 @@ export async function removeSharedInboxItem(id: string): Promise<void> {
 export async function getSettings(): Promise<AppSettings> {
   const db = await getDb();
   const saved = await db.get('settings', 'app-settings');
-  if (!saved) return { ...DEFAULT_SETTINGS, typography: { ...DEFAULT_SETTINGS.typography } };
+  if (!saved) {
+    return {
+      ...DEFAULT_SETTINGS,
+      typography: { ...DEFAULT_SETTINGS.typography },
+      audiobook: { ...DEFAULT_AUDIOBOOK_PREFS },
+    };
+  }
   return {
     theme: saved.theme ?? DEFAULT_SETTINGS.theme,
     typography: {
@@ -390,7 +408,44 @@ export async function getSettings(): Promise<AppSettings> {
     promptProvider: saved.promptProvider ?? DEFAULT_SETTINGS.promptProvider,
     promptApiKey: saved.promptApiKey ?? '',
     starterSeeded: saved.starterSeeded ?? false,
+    audiobook: {
+      ...DEFAULT_AUDIOBOOK_PREFS,
+      ...(saved.audiobook ?? {}),
+    },
   };
+}
+
+export async function getArtworkCacheStats(): Promise<{ portraitCount: number; totalBytes: number }> {
+  const db = await getDb();
+  const entities = await db.getAll('storyEntities');
+  let portraitCount = 0;
+  let totalBytes = 0;
+  for (const ent of entities) {
+    if (ent.imageBlob) {
+      portraitCount += 1;
+      totalBytes += ent.imageBlob.size;
+    }
+  }
+  return { portraitCount, totalBytes };
+}
+
+export async function clearGeneratedArtworkCache(): Promise<number> {
+  const db = await getDb();
+  const tx = db.transaction('storyEntities', 'readwrite');
+  const all = await tx.store.getAll();
+  let cleared = 0;
+  for (const ent of all) {
+    if (ent.imageBlob) {
+      cleared += 1;
+      await tx.store.put({
+        ...ent,
+        imageBlob: null,
+        imageStatus: 'idle',
+      });
+    }
+  }
+  await tx.done;
+  return cleared;
 }
 
 export async function saveSettings(settings: AppSettings): Promise<void> {

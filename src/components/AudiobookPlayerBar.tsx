@@ -40,7 +40,7 @@ import {
   STORY_MOODS,
 } from '../services/moodMusicService';
 import type { ChapterTextSlice } from '../services/storyBibleService';
-import type { BookWorldBible, PromptProvider, StoryMood } from '../types';
+import type { AudiobookPreferences, BookWorldBible, PromptProvider, StoryMood } from '../types';
 
 interface AudiobookPlayerBarProps {
   bookTitle: string;
@@ -52,6 +52,8 @@ interface AudiobookPlayerBarProps {
   pollinationsApiKey: string;
   promptProvider: PromptProvider;
   promptApiKey: string;
+  initialPrefs?: AudiobookPreferences;
+  onSavePrefs?: (patch: Partial<AudiobookPreferences>) => void;
   onClose: () => void;
 }
 
@@ -71,6 +73,8 @@ export function AudiobookPlayerBar({
   pollinationsApiKey,
   promptProvider,
   promptApiKey,
+  initialPrefs,
+  onSavePrefs,
   onClose,
 }: AudiobookPlayerBarProps) {
   const cloudKeys: CloudNarratorKeys = useMemo(
@@ -92,18 +96,31 @@ export function AudiobookPlayerBar({
     [world, bookTitle, chapters, safeInitialChapter],
   );
 
-  const [musicMode, setMusicMode] = useState<'auto' | 'off' | StoryMood>('auto');
-  const [activeMood, setActiveMood] = useState<StoryMood>(baselineMood);
-  const [musicVolume, setMusicVolume] = useState(0.35); // UI 0..1 mapped to safe 0..0.65 gain
-  const [rate, setRate] = useState(1.0);
-  const [narratorGender, setNarratorGender] = useState<NarratorGender>('female');
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>('');
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [engine, setEngine] = useState<NarratorEngine>(cloudProvider ? 'cloud' : 'device');
-  const [cloudVoiceId, setCloudVoiceId] = useState<string>(
-    cloudProvider ? defaultCloudVoice(cloudProvider, 'female').id : '',
+  const [musicMode, setMusicMode] = useState<'auto' | 'off' | StoryMood>(initialPrefs?.musicMode ?? 'auto');
+  const [activeMood, setActiveMood] = useState<StoryMood>(
+    initialPrefs?.musicMode && initialPrefs.musicMode !== 'auto' && initialPrefs.musicMode !== 'off'
+      ? initialPrefs.musicMode
+      : baselineMood,
   );
+  const [musicVolume, setMusicVolume] = useState(initialPrefs?.musicVolume ?? 0.35);
+  const [rate, setRate] = useState(initialPrefs?.rate ?? 1.0);
+  const [narratorGender, setNarratorGender] = useState<NarratorGender>(initialPrefs?.gender ?? 'female');
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>(initialPrefs?.deviceVoiceUri ?? '');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [engine, setEngine] = useState<NarratorEngine>(
+    cloudProvider ? (initialPrefs?.preferredEngine ?? 'cloud') : 'device',
+  );
+  const [cloudVoiceId, setCloudVoiceId] = useState<string>(() => {
+    if (!cloudProvider) return '';
+    if (
+      initialPrefs?.cloudVoiceId &&
+      listCloudVoices(cloudProvider).some((v) => v.id === initialPrefs.cloudVoiceId)
+    ) {
+      return initialPrefs.cloudVoiceId;
+    }
+    return defaultCloudVoice(cloudProvider, initialPrefs?.gender ?? 'female').id;
+  });
   const [isBuffering, setIsBuffering] = useState(false);
 
   const playerRef = useRef<DualDeckMoodPlayer | null>(null);
@@ -537,29 +554,34 @@ export function AudiobookPlayerBar({
     [chapters.length, chapterIdx, speakFrom],
   );
 
-  const handleSelectMusicMode = useCallback((nextMode: 'auto' | 'off' | StoryMood) => {
-    setMusicMode(nextMode);
-    musicModeRef.current = nextMode;
+  const handleSelectMusicMode = useCallback(
+    (nextMode: 'auto' | 'off' | StoryMood) => {
+      setMusicMode(nextMode);
+      musicModeRef.current = nextMode;
+      onSavePrefs?.({ musicMode: nextMode });
 
-    if (nextMode === 'off') {
-      playerRef.current?.pause();
-      return;
-    }
+      if (nextMode === 'off') {
+        playerRef.current?.pause();
+        return;
+      }
 
-    const moodToPlay: StoryMood =
-      nextMode === 'auto'
-        ? detectSceneMood(currentBlockText, baselineMoodRef.current).mood
-        : nextMode;
-    setActiveMood(moodToPlay);
-    if (isPlayingRef.current) {
-      void playerRef.current?.playMood(moodToPlay, { force: true });
-    }
-  }, [currentBlockText]);
+      const moodToPlay: StoryMood =
+        nextMode === 'auto'
+          ? detectSceneMood(currentBlockText, baselineMoodRef.current).mood
+          : nextMode;
+      setActiveMood(moodToPlay);
+      if (isPlayingRef.current) {
+        void playerRef.current?.playMood(moodToPlay, { force: true });
+      }
+    },
+    [currentBlockText, onSavePrefs],
+  );
 
   const handleRateChange = useCallback(
     (nextRate: number) => {
       setRate(nextRate);
       rateRef.current = nextRate;
+      onSavePrefs?.({ rate: nextRate });
       // Cloud clips speed up in place without re-fetching
       if (engineRef.current === 'cloud' && narratorAudioRef.current) {
         narratorAudioRef.current.playbackRate = nextRate;
@@ -569,7 +591,7 @@ export function AudiobookPlayerBar({
         speakFrom(chapterIdx, blockIdx, false);
       }
     },
-    [chapterIdx, blockIdx, speakFrom],
+    [chapterIdx, blockIdx, speakFrom, onSavePrefs],
   );
 
   const handleGenderChange = useCallback(
@@ -582,16 +604,18 @@ export function AudiobookPlayerBar({
       setSelectedVoiceUri(nextUri);
       voiceUriRef.current = nextUri;
       const provider = cloudProviderRef.current;
+      let nextCloud = cloudVoiceRef.current;
       if (provider) {
-        const nextCloud = defaultCloudVoice(provider, nextGender).id;
+        nextCloud = defaultCloudVoice(provider, nextGender).id;
         setCloudVoiceId(nextCloud);
         cloudVoiceRef.current = nextCloud;
       }
+      onSavePrefs?.({ gender: nextGender, deviceVoiceUri: nextUri, cloudVoiceId: nextCloud });
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
     },
-    [chapterIdx, blockIdx, speakFrom],
+    [chapterIdx, blockIdx, speakFrom, onSavePrefs],
   );
 
   const handleVoiceChange = useCallback(
@@ -599,15 +623,17 @@ export function AudiobookPlayerBar({
       if (engineRef.current === 'cloud') {
         setCloudVoiceId(voiceKey);
         cloudVoiceRef.current = voiceKey;
+        onSavePrefs?.({ cloudVoiceId: voiceKey });
       } else {
         setSelectedVoiceUri(voiceKey);
         voiceUriRef.current = voiceKey;
+        onSavePrefs?.({ deviceVoiceUri: voiceKey });
       }
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
     },
-    [chapterIdx, blockIdx, speakFrom],
+    [chapterIdx, blockIdx, speakFrom, onSavePrefs],
   );
 
   const handleEngineChange = useCallback(
@@ -616,11 +642,12 @@ export function AudiobookPlayerBar({
       setEngine(nextEngine);
       engineRef.current = nextEngine;
       setStatusMessage(null);
+      onSavePrefs?.({ preferredEngine: nextEngine });
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
     },
-    [chapterIdx, blockIdx, speakFrom],
+    [chapterIdx, blockIdx, speakFrom, onSavePrefs],
   );
 
   const cloudVoiceOptions = useMemo(
@@ -677,7 +704,7 @@ export function AudiobookPlayerBar({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.18 }}
-            className="mb-2 rounded-3xl border border-white/15 bg-[#0B0B0E]/95 p-4 text-[#F2EFE8] shadow-popover backdrop-blur-xl"
+            className="mb-2 max-h-[60dvh] overflow-y-auto rounded-3xl border border-white/15 bg-[#0B0B0E]/95 p-4 text-[#F2EFE8] shadow-popover backdrop-blur-xl"
           >
             {/* Mood selector */}
             <div className="flex items-center justify-between gap-2">
@@ -774,6 +801,7 @@ export function AudiobookPlayerBar({
                 onChange={(e) => {
                   const pct = Number(e.target.value) / 100;
                   setMusicVolume(pct);
+                  onSavePrefs?.({ musicVolume: pct });
                   if (pct > 0 && musicMode === 'off') handleSelectMusicMode('auto');
                 }}
                 aria-label="Background music volume"

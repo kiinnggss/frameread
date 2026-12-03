@@ -25,7 +25,7 @@ const COVER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900"
   <text x="300" y="114" text-anchor="middle" fill="#B5AD99" font-family="monospace" font-size="14" letter-spacing="6">FRAMEREAD EDITION</text>
   <text x="300" y="698" text-anchor="middle" fill="#F4EFE2" font-family="Georgia, serif" font-size="40" font-weight="500">The Hound of the</text>
   <text x="300" y="748" text-anchor="middle" fill="#F4EFE2" font-family="Georgia, serif" font-size="42" font-style="italic">Baskervilles</text>
-  <line x1="220" y1="776" x2="380" y2="776" stroke="#8B74FF" stroke-width="2"/>
+  <line x1="220" y1="776" x2="380" y2="776" stroke="#E8CA68" stroke-width="2"/>
   <text x="300" y="814" text-anchor="middle" fill="#B5AD99" font-family="sans-serif" font-size="16" letter-spacing="4">ARTHUR CONAN DOYLE</text>
 </svg>`;
 

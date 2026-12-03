@@ -15,6 +15,16 @@ export type PromptProvider = 'gemini' | 'groq';
 
 export type StoryMood = 'warm' | 'mystery' | 'dread' | 'action' | 'melancholy' | 'wonder';
 
+export interface AudiobookPreferences {
+  gender: 'female' | 'male';
+  rate: number;
+  musicVolume: number;
+  musicMode: 'auto' | 'off' | StoryMood;
+  preferredEngine: 'cloud' | 'device';
+  cloudVoiceId: string;
+  deviceVoiceUri: string;
+}
+
 export interface AppSettings {
   theme: ReaderTheme;
   typography: TypographySettings;
@@ -24,6 +34,7 @@ export interface AppSettings {
   promptProvider: PromptProvider;
   promptApiKey: string;
   starterSeeded: boolean;
+  audiobook?: AudiobookPreferences;
 }
 
 export type StoryEntityType = 'character' | 'location';
@@ -134,6 +145,8 @@ export interface HighlightRecord {
   pageNumber?: number;
   rects?: PdfHighlightRect[];
   color: 'violet' | 'amber' | 'sage';
+  note?: string;
+  isBookmark?: boolean;
   createdAt: number;
 }
 

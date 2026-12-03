@@ -1,19 +1,24 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Check,
+  ChevronDown,
   Download,
   ExternalLink,
   FolderX,
+  HardDrive,
   KeyRound,
   Loader2,
   ShieldCheck,
+  Trash2,
   Upload,
   Wand2,
   X,
 } from 'lucide-react';
 import {
+  clearGeneratedArtworkCache,
   exportReaderBackup,
+  getArtworkCacheStats,
   importReaderBackup,
   type FrameReadBackupPayload,
 } from '../storage/bookStore';
@@ -50,7 +55,39 @@ export function SettingsDrawer({
   const [testingPrompt, setTestingPrompt] = useState(false);
   const [promptTestMsg, setPromptTestMsg] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [keysExpanded, setKeysExpanded] = useState(false);
+  const [cacheStats, setCacheStats] = useState<{ portraitCount: number; totalBytes: number }>({
+    portraitCount: 0,
+    totalBytes: 0,
+  });
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheStatus, setCacheStatus] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const savedKeyCount =
+    (settings.promptApiKey.trim() ? 1 : 0) + (settings.pollinationsApiKey.trim() ? 1 : 0);
+
+  useEffect(() => {
+    void getArtworkCacheStats()
+      .then(setCacheStats)
+      .catch(() => {});
+  }, []);
+
+  const handleClearArtworkCache = async () => {
+    setClearingCache(true);
+    setCacheStatus(null);
+    try {
+      const cleared = await clearGeneratedArtworkCache();
+      setCacheStats({ portraitCount: 0, totalBytes: 0 });
+      setCacheStatus(
+        cleared > 0
+          ? `Cleared ${cleared} cached portrait${cleared === 1 ? '' : 's'}. Books, notes, and keys kept.`
+          : 'No cached portraits to clear.',
+      );
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const handleTestPromptKey = async () => {
     const trimmed = promptKey.trim().replace(/^["']+|["']+$/g, '');
@@ -249,132 +286,197 @@ export function SettingsDrawer({
             </div>
           </section>
 
-          {/* Recommended Free Combo: Story Bible & Director Key (Gemini / Groq) */}
-          <section className="space-y-2.5 border-t border-paper-hairline pt-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Wand2 className="h-3.5 w-3.5 text-paper-accent" />
-                <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
-                  Story Bible &amp; Director AI
-                </h3>
+          {/* Collapsible Optional AI & Studio Voice Keys (preserves all saved keys) */}
+          <section className="border-t border-paper-hairline pt-5">
+            <button
+              type="button"
+              onClick={() => setKeysExpanded((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 rounded-2xl border border-paper-hairline bg-paper-surface/50 px-3.5 py-3 text-left transition hover:border-paper-accent/50"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <KeyRound className="h-4 w-4 shrink-0 text-paper-accent" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-paper-ink">AI &amp; Studio Voice Keys</p>
+                  <p className="font-mono text-[10px] text-paper-muted">
+                    {savedKeyCount === 2
+                      ? '2 keys saved · Story Bible & Studio Voices active'
+                      : savedKeyCount === 1
+                        ? '1 key saved · Tap to view or add'
+                        : 'Optional · Unlock Studio Voices & faster portraits'}
+                  </p>
+                </div>
               </div>
-              <a
-                href={
-                  promptProvider === 'gemini'
-                    ? 'https://aistudio.google.com/apikey'
-                    : 'https://console.groq.com/keys'
-                }
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
-              >
-                <span>Get free key</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-            <p className="text-xs leading-relaxed text-paper-muted">
-              Powers full-chapter Character, Clothes, and World Bible extraction plus 1-click Director Enhance. Gemini (recommended) handles ~5,000 words per chapter on its free tier.
-            </p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
-              {(['gemini', 'groq'] as const).map((prov) => (
-                <button
-                  key={prov}
-                  type="button"
-                  onClick={() => {
-                    setPromptProvider(prov);
-                    setPromptTestMsg(null);
-                  }}
-                  className={`rounded-lg py-1.5 text-xs font-medium transition ${
-                    promptProvider === prov
-                      ? 'bg-paper-bg text-paper-ink shadow-sm'
-                      : 'text-paper-muted hover:text-paper-ink'
-                  }`}
-                >
-                  {prov === 'gemini' ? 'Gemini (Recommended)' : 'Groq (Fast)'}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={promptKey}
-                onChange={(e) => setPromptKey(e.target.value)}
-                placeholder={promptProvider === 'gemini' ? 'AIza... (optional)' : 'gsk_... (optional)'}
-                autoComplete="off"
-                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-paper-muted transition-transform ${
+                  keysExpanded ? 'rotate-180' : ''
+                }`}
               />
-              <button
-                type="button"
-                onClick={() => void handleSavePromptDirector()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
-              >
-                {promptSavedNotice ? <Check className="h-3.5 w-3.5" /> : null}
-                <span>{promptSavedNotice ? 'Saved' : 'Save'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={testingPrompt || !promptKey.trim()}
-                onClick={() => void handleTestPromptKey()}
-                className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
-              >
-                {testingPrompt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
-              </button>
-            </div>
-            {promptTestMsg && (
-              <p className="font-mono text-[10px] text-paper-accent">{promptTestMsg}</p>
+            </button>
+
+            {keysExpanded && (
+              <div className="mt-4 space-y-5 px-0.5">
+                {/* Story Bible & Director Key (Gemini / Groq) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Wand2 className="h-3.5 w-3.5 text-paper-accent" />
+                      <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                        Story Bible &amp; Director AI
+                      </h3>
+                    </div>
+                    <a
+                      href={
+                        promptProvider === 'gemini'
+                          ? 'https://aistudio.google.com/apikey'
+                          : 'https://console.groq.com/keys'
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
+                    >
+                      <span>Get free key</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  <p className="text-xs leading-relaxed text-paper-muted">
+                    Powers full-chapter Character, Clothes, and World Bible extraction plus Gemini Studio Voices. Stored only on this device.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
+                    {(['gemini', 'groq'] as const).map((prov) => (
+                      <button
+                        key={prov}
+                        type="button"
+                        onClick={() => {
+                          setPromptProvider(prov);
+                          setPromptTestMsg(null);
+                        }}
+                        className={`rounded-lg py-1.5 text-xs font-medium transition ${
+                          promptProvider === prov
+                            ? 'bg-paper-bg text-paper-ink shadow-sm'
+                            : 'text-paper-muted hover:text-paper-ink'
+                        }`}
+                      >
+                        {prov === 'gemini' ? 'Gemini (Recommended)' : 'Groq (Fast)'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={promptKey}
+                      onChange={(e) => setPromptKey(e.target.value)}
+                      placeholder={promptProvider === 'gemini' ? 'AIza... (optional)' : 'gsk_... (optional)'}
+                      autoComplete="off"
+                      className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSavePromptDirector()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+                    >
+                      {promptSavedNotice ? <Check className="h-3.5 w-3.5" /> : null}
+                      <span>{promptSavedNotice ? 'Saved' : 'Save'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={testingPrompt || !promptKey.trim()}
+                      onClick={() => void handleTestPromptKey()}
+                      className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                    >
+                      {testingPrompt ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
+                    </button>
+                  </div>
+                  {promptTestMsg && (
+                    <p className="font-mono text-[10px] text-paper-accent">{promptTestMsg}</p>
+                  )}
+                </div>
+
+                {/* Pollinations Images & Studio Voices */}
+                <div className="space-y-2.5 border-t border-paper-hairline pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
+                      <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                        Pollinations Images &amp; Studio Voices
+                      </h3>
+                    </div>
+                    <a
+                      href="https://enter.pollinations.ai"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
+                    >
+                      <span>Get free key</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  <p className="text-xs leading-relaxed text-paper-muted">
+                    Optional. Unlocks Studio narrator voices (same natural voice on every phone) and faster character portraits. Stored only on this device.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder="Optional Pollinations key"
+                      autoComplete="off"
+                      className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveKey()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+                    >
+                      {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
+                      <span>{savedNotice ? 'Saved' : 'Save'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={testingPollinations || !apiKey.trim()}
+                      onClick={() => void handleTestPollinationsKey()}
+                      className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                    >
+                      {testingPollinations ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
+                    </button>
+                  </div>
+                  {pollinationsTestMsg && (
+                    <p className="font-mono text-[10px] text-paper-accent">{pollinationsTestMsg}</p>
+                  )}
+                </div>
+              </div>
             )}
           </section>
 
-          {/* Tier 3: Optional BYOK Pollinations Image Key */}
+          {/* Storage & Cached Artwork */}
           <section className="space-y-2.5 border-t border-paper-hairline pt-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
-                <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
-                  Pollinations Images &amp; Studio Voices
-                </h3>
+            <div className="flex items-center gap-2">
+              <HardDrive className="h-3.5 w-3.5 text-paper-accent" />
+              <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
+                Offline Storage
+              </h3>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-paper-hairline bg-paper-surface/50 px-3.5 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-paper-ink">
+                  {cacheStats.portraitCount} cached character{' '}
+                  {cacheStats.portraitCount === 1 ? 'portrait' : 'portraits'}
+                </p>
+                <p className="font-mono text-[10px] text-paper-muted">
+                  {(cacheStats.totalBytes / (1024 * 1024)).toFixed(2)} MB · Safe to clear anytime
+                </p>
               </div>
-              <a
-                href="https://enter.pollinations.ai"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[10px] text-paper-accent hover:underline"
-              >
-                <span>Get free key</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-            <p className="text-xs leading-relaxed text-paper-muted">
-              Optional. Unlocks Studio narrator voices for the audiobook (same natural voice on every phone) and faster character portraits. Stored only on this device.
-            </p>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Optional Pollinations key"
-                autoComplete="off"
-                className="flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 font-mono text-xs text-paper-ink outline-none focus:border-paper-accent"
-              />
               <button
                 type="button"
-                onClick={() => void handleSaveKey()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-paper-ink px-3 py-2 text-xs font-medium text-paper-bg transition hover:opacity-90"
+                disabled={clearingCache || cacheStats.portraitCount === 0}
+                onClick={() => void handleClearArtworkCache()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-paper-hairline px-3 py-1.5 text-xs text-paper-muted transition hover:border-paper-accent hover:text-paper-ink disabled:opacity-40"
               >
-                {savedNotice ? <Check className="h-3.5 w-3.5" /> : null}
-                <span>{savedNotice ? 'Saved' : 'Save'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={testingPollinations || !apiKey.trim()}
-                onClick={() => void handleTestPollinationsKey()}
-                className="inline-flex items-center gap-1 rounded-xl border border-paper-hairline px-2.5 py-2 text-xs font-medium text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
-              >
-                {testingPollinations ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Test'}
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{clearingCache ? 'Clearing...' : 'Clear'}</span>
               </button>
             </div>
-            {pollinationsTestMsg && (
-              <p className="font-mono text-[10px] text-paper-accent">{pollinationsTestMsg}</p>
+            {cacheStatus && (
+              <p className="font-mono text-[10px] text-paper-accent">{cacheStatus}</p>
             )}
           </section>
 

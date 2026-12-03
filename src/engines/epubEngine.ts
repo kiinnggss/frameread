@@ -49,22 +49,22 @@ const THEME_PALETTES: Record<ReaderTheme, ThemePalette> = {
     bg: '#F8F5EE',
     ink: '#1A1917',
     muted: '#6E6A63',
-    accent: '#5B3DF5',
-    selectionBg: 'rgba(91, 61, 245, 0.22)',
+    accent: '#B5841F',
+    selectionBg: 'rgba(181, 132, 31, 0.22)',
   },
   obsidian: {
     bg: '#0D0D0F',
     ink: '#EAE8E3',
     muted: '#93908A',
-    accent: '#8B74FF',
-    selectionBg: 'rgba(139, 116, 255, 0.30)',
+    accent: '#E8CA68',
+    selectionBg: 'rgba(232, 202, 104, 0.28)',
   },
   sepia: {
     bg: '#EFE6D5',
     ink: '#2C241B',
     muted: '#6E5F4F',
-    accent: '#5B3DF5',
-    selectionBg: 'rgba(91, 61, 245, 0.22)',
+    accent: '#A67617',
+    selectionBg: 'rgba(166, 118, 23, 0.22)',
   },
 };
 
