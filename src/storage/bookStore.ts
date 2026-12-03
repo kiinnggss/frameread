@@ -386,18 +386,45 @@ export async function removeSharedInboxItem(id: string): Promise<void> {
 
 // ---- Settings ----
 
+export const THEME_CACHE_KEY = 'fr_theme';
+
+export function readCachedTheme(): AppSettings['theme'] {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(THEME_CACHE_KEY) : null;
+    if (saved === 'paper' || saved === 'sepia' || saved === 'obsidian') return saved;
+    const attr = typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') : null;
+    if (attr === 'paper' || attr === 'sepia' || attr === 'obsidian') return attr;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'paper';
+}
+
+export function writeCachedTheme(theme: AppSettings['theme']): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(THEME_CACHE_KEY, theme);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export async function getSettings(): Promise<AppSettings> {
   const db = await getDb();
   const saved = await db.get('settings', 'app-settings');
   if (!saved) {
     return {
       ...DEFAULT_SETTINGS,
+      theme: readCachedTheme(),
       typography: { ...DEFAULT_SETTINGS.typography },
       audiobook: { ...DEFAULT_AUDIOBOOK_PREFS },
     };
   }
+  const resolvedTheme = saved.theme ?? DEFAULT_SETTINGS.theme;
+  writeCachedTheme(resolvedTheme);
   return {
-    theme: saved.theme ?? DEFAULT_SETTINGS.theme,
+    theme: resolvedTheme,
     typography: {
       ...DEFAULT_SETTINGS.typography,
       ...(saved.typography ?? {}),
@@ -449,6 +476,7 @@ export async function clearGeneratedArtworkCache(): Promise<number> {
 }
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
+  writeCachedTheme(settings.theme);
   const db = await getDb();
   await db.put('settings', {
     id: 'app-settings',

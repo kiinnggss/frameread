@@ -19,6 +19,7 @@ import {
   deleteBook,
   getSettings,
   listBooks,
+  readCachedTheme,
   saveBookWithBlob,
   saveSettings,
   updateBookProgress,
@@ -49,7 +50,13 @@ const THEME_META_COLORS: Record<ReaderTheme, string> = {
 const THEME_CYCLE: ReaderTheme[] = ['paper', 'sepia', 'obsidian'];
 
 export function App() {
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    theme: readCachedTheme(),
+    typography: { ...DEFAULT_SETTINGS.typography },
+    audiobook: { ...DEFAULT_AUDIOBOOK_PREFS },
+  }));
+  const [bootReady, setBootReady] = useState(false);
   const [books, setBooks] = useState<BookRecord[]>([]);
   const [dossierBook, setDossierBook] = useState<BookRecord | null>(null);
   const [activeBook, setActiveBook] = useState<BookRecord | null>(null);
@@ -198,6 +205,7 @@ export function App() {
       }
       if (!active) return;
       setBooks(currentBooks);
+      setBootReady(true);
 
       const sharedBooks = await consumeSharedInbox();
       if (sharedBooks.length > 0 && active) {
@@ -383,7 +391,13 @@ export function App() {
 
   return (
     <div className="paper-grain min-h-screen bg-[#060608] text-paper-ink">
-      {activeBook ? (
+      {!bootReady ? (
+        <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#060608] text-white">
+          <span className="font-sans text-sm font-semibold tracking-[0.28em] text-white/90">
+            FRAMEREAD
+          </span>
+        </div>
+      ) : activeBook ? (
         <Suspense
           fallback={
             <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-paper-bg text-paper-ink">
