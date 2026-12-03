@@ -4,6 +4,8 @@
  * long-utterance cutoff bug and enables smooth per-paragraph mood detection.
  */
 
+export type NarratorGender = 'female' | 'male';
+
 export function splitChapterIntoNarratableBlocks(chapterText: string, maxChars = 260): string[] {
   const cleaned = chapterText.replace(/\s+/g, ' ').trim();
   if (!cleaned) return [];
@@ -67,39 +69,134 @@ export function splitChapterIntoNarratableBlocks(chapterText: string, maxChars =
   return blocks;
 }
 
+const NOVELTY_OR_ROBOTIC_REGEX =
+  /\b(espeak|festival|zarvox|trinoids|whisper|boing|bubbles|cellos|bells|jester|wobble|bad news|good news|organ|albert|bahh|superstar|hysterical|pipe organ|deranged|junior|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley)\b/i;
+
+const FEMALE_VOICE_REGEX =
+  /\b(female|woman|samantha|ava|allison|susan|victoria|karen|moira|serena|martha|kate|tessa|veena|fiona|zoe|nicky|aria|jenny|sonia|libby|michelle|ana|emma|natasha|clara|zira|hazel|heera|sara|maya|chloe|olivia|emily|catherine|stephanie|google us english)\b|en-us-x-(sfg|tpf|iob|iog|tpc)|en-gb-x-(gba|gbc|fis)|en-au-x-(afa|afc)|en-in-x-(ena|enc)/i;
+
+const MALE_VOICE_REGEX =
+  /\b(male|man|daniel|alex|arthur|oliver|tom|aaron|gordon|rishi|lee|fred|guy|ryan|christopher|eric|roger|steffan|andrew|brian|william|david|george|mark|james|liam|connor|mitchell|wayne|prabhat)\b|en-us-x-(iom|iol|tpd)|en-gb-x-(gbb|gbd|rjs)|en-au-x-(afb|afd)|en-in-x-(enb|end)/i;
+
 const NATURAL_VOICE_HINTS = [
   /natural/i,
   /neural/i,
   /enhanced/i,
   /premium/i,
+  /network/i,
   /google\s+(us|uk)\s+english/i,
-  /samantha|daniel|karen|moira|serena|arthur|martha/i,
-  /aria|jenny|guy|ryan|sonia|libby/i,
+  /samantha|daniel|arthur|martha|ava|serena|oliver/i,
+  /aria|jenny|guy|ryan|sonia|libby|andrew|emma/i,
 ];
+
+export function inferVoiceGender(
+  voice: Pick<SpeechSynthesisVoice, 'name' | 'voiceURI'>,
+): NarratorGender | 'unknown' {
+  const combined = `${voice.name} ${voice.voiceURI}`;
+  // Check explicit "female" before "male" since "female" contains "male"
+  if (/\bfemale\b/i.test(combined)) return 'female';
+  if (/\bmale\b/i.test(combined)) return 'male';
+  if (FEMALE_VOICE_REGEX.test(combined)) return 'female';
+  if (MALE_VOICE_REGEX.test(combined)) return 'male';
+  return 'unknown';
+}
+
+export function isRoboticOrNoveltyVoice(voice: Pick<SpeechSynthesisVoice, 'name' | 'voiceURI'>): boolean {
+  return NOVELTY_OR_ROBOTIC_REGEX.test(`${voice.name} ${voice.voiceURI}`);
+}
 
 function scoreVoice(voice: SpeechSynthesisVoice): number {
   let score = 0;
-  if (/^en\b/i.test(voice.lang)) score += 30;
-  if (voice.localService) score += 8;
+  if (/^en-(US|GB)\b/i.test(voice.lang)) score += 35;
+  else if (/^en\b/i.test(voice.lang)) score += 25;
+
+  // Prefer higher-quality neural/network voices over older robotic local TTS voices
+  if (!voice.localService && /google|microsoft|natural|neural|network/i.test(`${voice.name} ${voice.voiceURI}`)) {
+    score += 18;
+  }
+
   for (let i = 0; i < NATURAL_VOICE_HINTS.length; i++) {
-    if (NATURAL_VOICE_HINTS[i].test(voice.name)) {
-      score += 20 - i;
+    if (NATURAL_VOICE_HINTS[i].test(`${voice.name} ${voice.voiceURI}`)) {
+      score += 24 - i * 2;
     }
   }
-  if (/compact|espeak|festival/i.test(voice.name)) score -= 25;
+
+  if (isRoboticOrNoveltyVoice(voice)) score -= 80;
+  if (/compact/i.test(voice.name)) score -= 20;
   return score;
 }
 
-export function listNarratorVoices(): SpeechSynthesisVoice[] {
+export function formatVoiceDisplayName(voice: Pick<SpeechSynthesisVoice, 'name' | 'lang' | 'voiceURI'>): string {
+  const gender = inferVoiceGender(voice);
+  const genderTag = gender === 'female' ? 'Female' : gender === 'male' ? 'Male' : '';
+
+  // Clean up cryptic Android voice IDs like "en-us-x-iom-local"
+  const androidCode = voice.name.match(/^en-([a-z]{2})-x-([a-z0-9]+)-(local|network)$/i);
+  if (androidCode) {
+    const region = androidCode[1].toUpperCase();
+    const code = androidCode[2].toUpperCase();
+    const quality = androidCode[3].toLowerCase() === 'network' ? 'HD' : 'Offline';
+    return `English (${region}) · ${genderTag || 'Voice'} ${code} (${quality})`;
+  }
+
+  const cleanName = voice.name
+    .replace(/^Microsoft\s+/i, '')
+    .replace(/\s+Online\s+\(Natural\)/i, ' (Natural)')
+    .replace(/\s+-\s+English.*$/i, '')
+    .trim();
+
+  if (genderTag && !new RegExp(`\\b${genderTag}\\b`, 'i').test(cleanName)) {
+    return `${cleanName} · ${genderTag} (${voice.lang})`;
+  }
+  return `${cleanName} (${voice.lang})`;
+}
+
+export function listNarratorVoices(gender?: NarratorGender): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const raw = window.speechSynthesis.getVoices();
   if (!raw || raw.length === 0) return [];
-  const english = raw.filter((v) => /^en\b/i.test(v.lang));
-  const pool = english.length > 0 ? english : raw;
-  return [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+
+  const nonRobotic = raw.filter((v) => !isRoboticOrNoveltyVoice(v));
+  const cleanPool = nonRobotic.length > 0 ? nonRobotic : raw;
+  const english = cleanPool.filter((v) => /^en\b/i.test(v.lang));
+  const pool = english.length > 0 ? english : cleanPool;
+
+  const sorted = [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+  if (!gender) return sorted;
+
+  const matched = sorted.filter((v) => inferVoiceGender(v) === gender);
+  return matched.length > 0 ? matched : sorted;
+}
+
+export function pickNarratorVoiceByGender(
+  voices: SpeechSynthesisVoice[],
+  gender: NarratorGender,
+): { voice: SpeechSynthesisVoice | null; matchedGender: boolean; fallbackPitch: number } {
+  if (!voices || voices.length === 0) {
+    return { voice: null, matchedGender: false, fallbackPitch: 1.0 };
+  }
+
+  const nonRobotic = voices.filter((v) => !isRoboticOrNoveltyVoice(v));
+  const pool = nonRobotic.length > 0 ? nonRobotic : voices;
+  const sorted = [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+
+  const exact = sorted.find((v) => inferVoiceGender(v) === gender);
+  if (exact) {
+    return { voice: exact, matchedGender: true, fallbackPitch: 1.0 };
+  }
+
+  // Device only has voices of the opposite/unknown gender: pick cleanest voice with gentle pitch cue
+  return {
+    voice: sorted[0] ?? null,
+    matchedGender: false,
+    fallbackPitch: gender === 'male' ? 0.88 : 1.08,
+  };
 }
 
 export function pickBestNarratorVoice(voices?: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  const list = voices && voices.length > 0 ? [...voices].sort((a, b) => scoreVoice(b) - scoreVoice(a)) : listNarratorVoices();
-  return list[0] ?? null;
+  const list =
+    voices && voices.length > 0
+      ? [...voices].filter((v) => !isRoboticOrNoveltyVoice(v)).sort((a, b) => scoreVoice(b) - scoreVoice(a))
+      : listNarratorVoices();
+  return list[0] ?? voices?.[0] ?? null;
 }

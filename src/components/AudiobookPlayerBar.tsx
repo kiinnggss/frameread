@@ -16,9 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  formatVoiceDisplayName,
+  inferVoiceGender,
   listNarratorVoices,
-  pickBestNarratorVoice,
+  pickNarratorVoiceByGender,
   splitChapterIntoNarratableBlocks,
+  type NarratorGender,
 } from '../services/audiobookService';
 import {
   detectSceneMood,
@@ -69,6 +72,7 @@ export function AudiobookPlayerBar({
   const [activeMood, setActiveMood] = useState<StoryMood>(baselineMood);
   const [musicVolume, setMusicVolume] = useState(0.35); // UI 0..1 mapped to safe 0..0.65 gain
   const [rate, setRate] = useState(1.0);
+  const [narratorGender, setNarratorGender] = useState<NarratorGender>('female');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -78,11 +82,13 @@ export function AudiobookPlayerBar({
   const pauseTimerRef = useRef<number | null>(null);
   const isPlayingRef = useRef(false);
   const rateRef = useRef(rate);
+  const genderRef = useRef<NarratorGender>(narratorGender);
   const voiceUriRef = useRef(selectedVoiceUri);
   const musicModeRef = useRef(musicMode);
   const baselineMoodRef = useRef(baselineMood);
 
   rateRef.current = rate;
+  genderRef.current = narratorGender;
   voiceUriRef.current = selectedVoiceUri;
   musicModeRef.current = musicMode;
   baselineMoodRef.current = baselineMood;
@@ -132,7 +138,7 @@ export function AudiobookPlayerBar({
       setVoices(list);
       setSelectedVoiceUri((prev) => {
         if (prev && list.some((v) => v.voiceURI === prev)) return prev;
-        return pickBestNarratorVoice(list)?.voiceURI ?? '';
+        return pickNarratorVoiceByGender(list, genderRef.current).voice?.voiceURI ?? '';
       });
     };
     syncVoices();
@@ -141,6 +147,11 @@ export function AudiobookPlayerBar({
       window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
     };
   }, [speechSupported]);
+
+  const genderFilteredVoices = useMemo(() => {
+    const exact = voices.filter((v) => inferVoiceGender(v) === narratorGender);
+    return exact.length > 0 ? exact : voices;
+  }, [voices, narratorGender]);
 
   // Sync music volume slider to DualDeckMoodPlayer
   useEffect(() => {
@@ -218,12 +229,20 @@ export function AudiobookPlayerBar({
       utterance.pitch = 1.0;
 
       const availableVoices = listNarratorVoices();
+      const picked = pickNarratorVoiceByGender(availableVoices, genderRef.current);
       const chosen =
-        availableVoices.find((v) => v.voiceURI === voiceUriRef.current) ??
-        pickBestNarratorVoice(availableVoices);
+        availableVoices.find((v) => v.voiceURI === voiceUriRef.current) ?? picked.voice;
       if (chosen) {
         utterance.voice = chosen;
         utterance.lang = chosen.lang;
+        // Apply gentle pitch cue only if the device has no native voice of the requested gender
+        const chosenGender = inferVoiceGender(chosen);
+        utterance.pitch =
+          chosenGender === genderRef.current
+            ? 1.0
+            : picked.matchedGender
+              ? 1.0
+              : picked.fallbackPitch;
       }
 
       utterance.onstart = () => {
@@ -367,6 +386,22 @@ export function AudiobookPlayerBar({
     (nextRate: number) => {
       setRate(nextRate);
       rateRef.current = nextRate;
+      if (isPlayingRef.current) {
+        speakFrom(chapterIdx, blockIdx, false);
+      }
+    },
+    [chapterIdx, blockIdx, speakFrom],
+  );
+
+  const handleGenderChange = useCallback(
+    (nextGender: NarratorGender) => {
+      setNarratorGender(nextGender);
+      genderRef.current = nextGender;
+      const available = listNarratorVoices();
+      const picked = pickNarratorVoiceByGender(available, nextGender);
+      const nextUri = picked.voice?.voiceURI ?? '';
+      setSelectedVoiceUri(nextUri);
+      voiceUriRef.current = nextUri;
       if (isPlayingRef.current) {
         speakFrom(chapterIdx, blockIdx, false);
       }
@@ -564,9 +599,32 @@ export function AudiobookPlayerBar({
               </div>
             </div>
 
+            {/* Narrator Gender (Female / Male) */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
+                Narrator
+              </span>
+              <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-0.5">
+                {(['female', 'male'] as NarratorGender[]).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => handleGenderChange(g)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
+                      narratorGender === g
+                        ? 'bg-[#E8CA68] text-black'
+                        : 'text-white/75 hover:text-white'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Narrator Voice + Chapter Jump */}
             <div className="mt-3 flex flex-col gap-2.5 border-t border-white/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              {voices.length > 0 && (
+              {genderFilteredVoices.length > 0 && (
                 <label className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-white/55">
                     Voice
@@ -576,9 +634,9 @@ export function AudiobookPlayerBar({
                     onChange={(e) => handleVoiceChange(e.target.value)}
                     className="min-w-0 flex-1 truncate rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#E8CA68]"
                   >
-                    {voices.slice(0, 20).map((v) => (
+                    {genderFilteredVoices.slice(0, 20).map((v) => (
                       <option key={v.voiceURI} value={v.voiceURI} className="bg-[#0B0B0E] text-white">
-                        {v.name} ({v.lang})
+                        {formatVoiceDisplayName(v)}
                       </option>
                     ))}
                   </select>

@@ -12,7 +12,13 @@ import {
   findStoryEntityByText,
   getSpoilerSafeEntityView,
 } from '../services/storyBibleService';
-import { splitChapterIntoNarratableBlocks } from '../services/audiobookService';
+import {
+  formatVoiceDisplayName,
+  inferVoiceGender,
+  isRoboticOrNoveltyVoice,
+  pickNarratorVoiceByGender,
+  splitChapterIntoNarratableBlocks,
+} from '../services/audiobookService';
 import { detectSceneMood, inferBookBaselineMood } from '../services/moodMusicService';
 import type { BookWorldBible, PinnedSceneRecord, StoryEntityRecord } from '../types';
 
@@ -249,5 +255,37 @@ describe('audiobook & moodMusicService', () => {
     expect(blocks.every((b) => b.length <= 120)).toBe(true);
     expect(blocks.join(' ')).toContain('First sentence is crisp.');
     expect(blocks.join(' ')).toContain('manor house at midnight.');
+  });
+
+  it('classifies Male/Female voices across Android and desktop names and filters novelty voices', () => {
+    const mkVoice = (name: string, lang = 'en-US', localService = false): SpeechSynthesisVoice =>
+      ({
+        name,
+        lang,
+        voiceURI: name,
+        localService,
+        default: false,
+      }) as SpeechSynthesisVoice;
+
+    expect(inferVoiceGender(mkVoice('en-us-x-iom-local'))).toBe('male');
+    expect(inferVoiceGender(mkVoice('en-us-x-tpf-network'))).toBe('female');
+    expect(inferVoiceGender(mkVoice('Google UK English Male', 'en-GB'))).toBe('male');
+    expect(inferVoiceGender(mkVoice('Samantha'))).toBe('female');
+    expect(isRoboticOrNoveltyVoice(mkVoice('Zarvox'))).toBe(true);
+    expect(formatVoiceDisplayName(mkVoice('en-us-x-iom-local'))).toContain('Male');
+
+    const pool = [
+      mkVoice('Zarvox', 'en-US', true),
+      mkVoice('en-us-x-tpf-network', 'en-US', false),
+      mkVoice('en-us-x-iom-network', 'en-US', false),
+    ];
+
+    const malePick = pickNarratorVoiceByGender(pool, 'male');
+    expect(malePick.matchedGender).toBe(true);
+    expect(malePick.voice?.name).toBe('en-us-x-iom-network');
+
+    const femalePick = pickNarratorVoiceByGender(pool, 'female');
+    expect(femalePick.matchedGender).toBe(true);
+    expect(femalePick.voice?.name).toBe('en-us-x-tpf-network');
   });
 });
