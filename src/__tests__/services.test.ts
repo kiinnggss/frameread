@@ -20,6 +20,12 @@ import {
   splitChapterIntoNarratableBlocks,
 } from '../services/audiobookService';
 import { detectSceneMood, inferBookBaselineMood } from '../services/moodMusicService';
+import {
+  defaultCloudVoice,
+  listCloudVoices,
+  pcm16ToWavBlob,
+  resolveCloudProvider,
+} from '../services/cloudNarratorService';
 import type { BookWorldBible, PinnedSceneRecord, StoryEntityRecord } from '../types';
 
 describe('dictionaryService.inferContextualPos', () => {
@@ -287,5 +293,37 @@ describe('audiobook & moodMusicService', () => {
     const femalePick = pickNarratorVoiceByGender(pool, 'female');
     expect(femalePick.matchedGender).toBe(true);
     expect(femalePick.voice?.name).toBe('en-us-x-tpf-network');
+  });
+});
+
+describe('cloudNarratorService', () => {
+  it('picks a Studio voice provider from saved keys', () => {
+    expect(resolveCloudProvider({ pollinationsApiKey: 'pk_abc', promptProvider: 'groq', promptApiKey: '' })).toBe(
+      'pollinations',
+    );
+    expect(resolveCloudProvider({ pollinationsApiKey: '', promptProvider: 'gemini', promptApiKey: 'AIzaX' })).toBe(
+      'gemini',
+    );
+    expect(resolveCloudProvider({ pollinationsApiKey: ' ', promptProvider: 'groq', promptApiKey: 'gsk_x' })).toBeNull();
+  });
+
+  it('offers both female and male Studio voices for every provider', () => {
+    for (const provider of ['pollinations', 'gemini'] as const) {
+      expect(listCloudVoices(provider, 'female').length).toBeGreaterThan(0);
+      expect(listCloudVoices(provider, 'male').length).toBeGreaterThan(0);
+      expect(defaultCloudVoice(provider, 'male').gender).toBe('male');
+    }
+  });
+
+  it('wraps Gemini PCM audio in a valid WAV header', async () => {
+    const pcm = new Uint8Array(480);
+    const blob = pcm16ToWavBlob(pcm, 24000, 1);
+    expect(blob.type).toBe('audio/wav');
+    expect(blob.size).toBe(44 + 480);
+    const header = new DataView(await blob.slice(0, 44).arrayBuffer());
+    const tag = String.fromCharCode(header.getUint8(0), header.getUint8(1), header.getUint8(2), header.getUint8(3));
+    expect(tag).toBe('RIFF');
+    expect(header.getUint32(24, true)).toBe(24000);
+    expect(header.getUint32(40, true)).toBe(480);
   });
 });

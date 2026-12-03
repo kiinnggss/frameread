@@ -331,7 +331,7 @@ export function SettingsDrawer({
               <div className="flex items-center gap-2">
                 <KeyRound className="h-3.5 w-3.5 text-paper-accent" />
                 <h3 className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-muted">
-                  Pollinations Flux Images
+                  Pollinations Images &amp; Studio Voices
                 </h3>
               </div>
               <a
@@ -345,7 +345,7 @@ export function SettingsDrawer({
               </a>
             </div>
             <p className="text-xs leading-relaxed text-paper-muted">
-              Optional. Skips shared keyless throttling and AI Horde waits for faster character portraits and scene renders. Stored only on this device.
+              Optional. Unlocks Studio narrator voices for the audiobook (same natural voice on every phone) and faster character portraits. Stored only on this device.
             </p>
             <div className="flex gap-2">
               <input

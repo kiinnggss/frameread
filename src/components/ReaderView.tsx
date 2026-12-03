@@ -916,6 +916,9 @@ export function ReaderView({
             chapters={bookChapters}
             currentChapter={currentChapter}
             world={storyBible?.world ?? null}
+            pollinationsApiKey={pollinationsApiKey}
+            promptProvider={promptProvider}
+            promptApiKey={promptApiKey}
             onClose={() => setShowAudiobook(false)}
           />
         )}
