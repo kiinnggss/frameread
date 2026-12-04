@@ -23,6 +23,7 @@ import {
 import { detectSceneMood, inferBookBaselineMood } from '../services/moodMusicService';
 import {
   defaultCloudVoice,
+  hashAudioCacheKey,
   listAvailableCloudProviders,
   listCloudVoices,
   pcm16ToWavBlob,
@@ -348,5 +349,11 @@ describe('cloudNarratorService', () => {
     const loc = findNarrationPositionForText(chapters, 'spectral hound haunted the moor', 2, 70);
     expect(loc.chapterArrayIdx).toBe(1);
     expect(loc.blockIdx).toBeGreaterThanOrEqual(1);
+
+    const k1 = hashAudioCacheKey('gemini', 'Kore', 'The fog rolled across the moor.');
+    const k2 = hashAudioCacheKey('gemini', 'Kore', 'The fog rolled across the moor.');
+    const k3 = hashAudioCacheKey('gemini', 'Charon', 'The fog rolled across the moor.');
+    expect(k1).toBe(k2);
+    expect(k1).not.toBe(k3);
   });
 });

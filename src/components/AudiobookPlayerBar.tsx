@@ -65,8 +65,8 @@ interface AudiobookPlayerBarProps {
 }
 
 const SPEED_OPTIONS = [0.8, 0.9, 1.0, 1.15, 1.3, 1.5];
-export const NARRATION_BLOCK_CHARS = 280;
-const PREFETCH_AHEAD = 2;
+export const NARRATION_BLOCK_CHARS = 1100;
+const PREFETCH_AHEAD = 1;
 
 export function AudiobookPlayerBar({
   bookTitle,
@@ -372,6 +372,20 @@ export function AudiobookPlayerBar({
             const blob = await cacheRef.current.get(prov, voiceId, text, cloudKeysRef.current);
             return { blob, provider: prov, voiceId };
           } catch (err) {
+            // Brief polite backoff once on 429 rate-limit before failing over or pausing
+            if (err instanceof CloudNarrationError && err.status === 429 && sessionTokenRef.current === token) {
+              setStatusMessage('Cooling down briefly for Studio voice limit...');
+              await new Promise((r) => window.setTimeout(r, 4000));
+              if (sessionTokenRef.current !== token) throw err;
+              try {
+                const retryBlob = await cacheRef.current.get(prov, voiceId, text, cloudKeysRef.current);
+                setStatusMessage(null);
+                return { blob: retryBlob, provider: prov, voiceId };
+              } catch (retryErr) {
+                lastErr = retryErr;
+                continue;
+              }
+            }
             lastErr = err;
           }
         }

@@ -110,40 +110,60 @@ export class CloudNarrationError extends Error {
 }
 
 async function synthesizePollinations(text: string, voice: string, key: string, signal?: AbortSignal): Promise<Blob> {
-  // Replace slashes/newlines so URL path segments never trigger 400/404 on edge proxies
-  const safePathText = text.replace(/[/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const url =
-    `https://gen.pollinations.ai/audio/${encodeURIComponent(safePathText)}` +
-    `?voice=${encodeURIComponent(voice)}&key=${encodeURIComponent(key)}`;
-  const res = await fetch(url, { signal });
+  const safeText = text.replace(/[/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const tryPost = async (): Promise<Blob | null> => {
+    try {
+      const postRes = await fetch(
+        `https://gen.pollinations.ai/v1/audio/speech?key=${encodeURIComponent(key)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            model: 'openai-audio',
+            input: safeText,
+            voice,
+          }),
+        },
+      );
+      const postType = postRes.headers.get('content-type') || '';
+      if (postRes.ok && postType.startsWith('audio/')) {
+        const postBlob = await postRes.blob();
+        if (postBlob.size > 256) return postBlob;
+      }
+      if (postRes.status === 401 || postRes.status === 402 || postRes.status === 429) {
+        throw new CloudNarrationError(`Pollinations voice returned HTTP ${postRes.status}`, postRes.status);
+      }
+    } catch (err) {
+      if (err instanceof CloudNarrationError) throw err;
+    }
+    return null;
+  };
+
+  const tryGet = async (): Promise<Response> => {
+    const url =
+      `https://gen.pollinations.ai/audio/${encodeURIComponent(safeText)}` +
+      `?voice=${encodeURIComponent(voice)}&key=${encodeURIComponent(key)}`;
+    return fetch(url, { signal });
+  };
+
+  // Prefer POST for longer chunks so URL length limits never reject the request
+  if (safeText.length > 420) {
+    const postBlob = await tryPost();
+    if (postBlob) return postBlob;
+  }
+
+  const res = await tryGet();
   const type = res.headers.get('content-type') || '';
   if (res.ok && type.startsWith('audio/')) {
     const blob = await res.blob();
     if (blob.size > 256) return blob;
   }
 
-  // Fallback to Pollinations OpenAI-compatible POST endpoint if GET path failed
-  try {
-    const postRes = await fetch(
-      `https://gen.pollinations.ai/v1/audio/speech?key=${encodeURIComponent(key)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal,
-        body: JSON.stringify({
-          model: 'openai-audio',
-          input: safePathText,
-          voice,
-        }),
-      },
-    );
-    const postType = postRes.headers.get('content-type') || '';
-    if (postRes.ok && postType.startsWith('audio/')) {
-      const postBlob = await postRes.blob();
-      if (postBlob.size > 256) return postBlob;
-    }
-  } catch {
-    // Fall through to original error reporting
+  if (safeText.length <= 420) {
+    const postBlob = await tryPost();
+    if (postBlob) return postBlob;
   }
 
   let detail = '';
@@ -195,9 +215,57 @@ async function synthesizeGemini(text: string, voice: string, key: string, signal
   return pcm16ToWavBlob(base64ToBytes(inline.data), rateMatch ? Number(rateMatch[1]) : 24000, 1);
 }
 
+const STUDIO_TTS_CACHE_NAME = 'frameread-studio-tts-v1';
+const MAX_PERSISTENT_CLIPS = 80;
+
+export function hashAudioCacheKey(provider: CloudVoiceProvider, voice: string, text: string): string {
+  const input = `${provider}|${voice}|${text}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x1000193;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${provider}-${voice.toLowerCase()}-${h1.toString(16)}-${h2.toString(16)}`;
+}
+
+async function readPersistentAudioClip(keyUrl: string): Promise<Blob | null> {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const cache = await caches.open(STUDIO_TTS_CACHE_NAME);
+    const hit = await cache.match(keyUrl);
+    if (!hit) return null;
+    const blob = await hit.blob();
+    return blob.size > 256 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writePersistentAudioClip(keyUrl: string, blob: Blob): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(STUDIO_TTS_CACHE_NAME);
+    await cache.put(
+      keyUrl,
+      new Response(blob, {
+        headers: { 'Content-Type': blob.type || 'audio/mpeg' },
+      }),
+    );
+    const keys = await cache.keys();
+    if (keys.length > MAX_PERSISTENT_CLIPS) {
+      const excess = keys.slice(0, keys.length - MAX_PERSISTENT_CLIPS);
+      await Promise.all(excess.map((req) => cache.delete(req)));
+    }
+  } catch {
+    // Ignore quota or private-mode cache errors
+  }
+}
+
 /**
- * Small in-memory cache so the player can prefetch the next sentences while the
- * current one plays. Keeps the last 16 clips (a few MB at most).
+ * Two-tier cache (in-memory LRU + persistent Cache Storage) so replaying or
+ * reopening a chapter uses zero API calls, and prefetch stays sequential.
  */
 export class CloudNarrationCache {
   private readonly entries = new Map<string, Promise<Blob>>();
@@ -210,24 +278,32 @@ export class CloudNarrationCache {
     text: string,
     keys: CloudNarratorKeys,
   ): Promise<Blob> {
-    const cacheKey = `${provider}|${voice}|${text}`;
-    const existing = this.entries.get(cacheKey);
+    const hash = hashAudioCacheKey(provider, voice, text);
+    const cacheUrl = `https://frameread.local/tts-cache/${hash}`;
+    const existing = this.entries.get(hash);
     if (existing) {
-      // Refresh LRU order
-      this.entries.delete(cacheKey);
-      this.entries.set(cacheKey, existing);
+      this.entries.delete(hash);
+      this.entries.set(hash, existing);
       return existing;
     }
 
-    const request =
-      provider === 'pollinations'
-        ? synthesizePollinations(text, voice, keys.pollinationsApiKey.trim())
-        : synthesizeGemini(text, voice, keys.promptApiKey.trim());
+    const request = (async () => {
+      const diskHit = await readPersistentAudioClip(cacheUrl);
+      if (diskHit) return diskHit;
+
+      const fresh =
+        provider === 'pollinations'
+          ? await synthesizePollinations(text, voice, keys.pollinationsApiKey.trim())
+          : await synthesizeGemini(text, voice, keys.promptApiKey.trim());
+
+      void writePersistentAudioClip(cacheUrl, fresh);
+      return fresh;
+    })();
 
     // Drop failed requests so a retry can try again
-    request.catch(() => this.entries.delete(cacheKey));
+    request.catch(() => this.entries.delete(hash));
 
-    this.entries.set(cacheKey, request);
+    this.entries.set(hash, request);
     while (this.entries.size > this.maxEntries) {
       const oldest = this.entries.keys().next().value;
       if (oldest === undefined) break;
