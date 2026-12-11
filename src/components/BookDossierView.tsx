@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
+  ArrowUp,
   BookOpen,
   Clock,
   Loader2,
@@ -11,6 +12,13 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
+import {
+  handleSpotlightMove,
+  handleTiltLeave,
+  handleTiltMove,
+  useMagneticPull,
+  useScrollProgress,
+} from '../hooks/useStudioMotion';
 import {
   getSpoilerSafeEntityView,
   indexBookStoryBibleUpTo,
@@ -63,7 +71,8 @@ function EntityMiniCard({
     <button
       type="button"
       onClick={onClick}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#121216] text-left transition hover:border-[#E8CA68]/50"
+      onMouseMove={handleSpotlightMove}
+      className="fr-spotlight-card group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111115] text-left transition hover:border-white/25"
     >
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#18181E]">
         {imgUrl ? (
@@ -153,6 +162,8 @@ export function BookDossierView({
   const [indexing, setIndexing] = useState(false);
   const [entityFilter, setEntityFilter] = useState<'all' | 'character' | 'location'>('all');
   const [selectedEntity, setSelectedEntity] = useState<StoryEntityRecord | null>(null);
+  const { scrolled, progress, showBackToTop } = useScrollProgress(24);
+  const primaryCtaMagnetic = useMagneticPull(5);
 
   // Estimate current chapter index from progress for spoiler-safe viewing
   const estimatedChapter = useMemo(() => {
@@ -231,23 +242,29 @@ export function BookDossierView({
 
   return (
     <div className="relative min-h-[100dvh] overflow-x-hidden bg-[#060608] text-white">
-      {/* Signature bottom-right golden ambient glow from the Dribbble BookVerse shot */}
+      {/* Volumetric directional light shaft */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          background:
-            'radial-gradient(circle at 82% 76%, rgba(196, 158, 22, 0.34) 0%, rgba(120, 94, 12, 0.14) 32%, transparent 64%)',
-        }}
+        className="fr-light-shaft pointer-events-none fixed inset-0 z-0"
       />
 
-      {/* Top minimal inline nav bar matching the Dribbble detail screen */}
-      <header className="sticky top-0 z-20 bg-[#060608]/80 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+      {/* Shrinking Frosted-Glass Sticky Nav + Hairline Scroll Progress */}
+      <header
+        className={`sticky top-0 z-20 pt-safe transition-all duration-300 ${
+          scrolled
+            ? 'border-b border-white/10 bg-[#060608]/85 backdrop-blur-xl'
+            : 'border-b border-transparent bg-[#060608]/45 backdrop-blur-md'
+        }`}
+      >
+        <div
+          className={`mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 transition-all duration-300 sm:px-6 ${
+            scrolled ? 'py-2.5' : 'py-4'
+          }`}
+        >
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-white transition hover:text-[#E8CA68]"
+            className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-[#F3EEE3] transition hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>FRAMEREAD</span>
@@ -257,26 +274,34 @@ export function BookDossierView({
             <button
               type="button"
               onClick={() => setTab('about')}
-              className={`transition ${tab === 'about' ? 'font-semibold text-white' : 'text-white/45 hover:text-white/80'}`}
+              className={`transition ${tab === 'about' ? 'font-semibold text-[#F3EEE3]' : 'text-white/45 hover:text-white/80'}`}
             >
               About
             </button>
             <button
               type="button"
               onClick={() => setTab('world')}
-              className={`transition ${tab === 'world' ? 'font-semibold text-white' : 'text-white/45 hover:text-white/80'}`}
+              className={`transition ${tab === 'world' ? 'font-semibold text-[#F3EEE3]' : 'text-white/45 hover:text-white/80'}`}
             >
               Cast &amp; World
             </button>
             <button
               type="button"
               onClick={onStartReading}
-              className="rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-black transition hover:bg-[#E8CA68]"
+              className="rounded-full border border-white/20 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-[#F3EEE3] transition hover:border-white/45 hover:bg-white/[0.12]"
             >
               Read
             </button>
           </nav>
         </div>
+        <div
+          aria-hidden="true"
+          className="h-[1.5px] origin-left bg-[#E8CA68]/80 transition-opacity duration-200"
+          style={{
+            transform: `scaleX(${progress})`,
+            opacity: scrolled ? 1 : 0,
+          }}
+        />
       </header>
 
       <main className="relative z-10 mx-auto max-w-3xl px-5 pb-20 pt-4 sm:px-6">
@@ -312,17 +337,20 @@ export function BookDossierView({
               </div>
             </section>
 
-            {/* Floating Book Cover + Side Editorial Info (matches Shot Screen 2 lower half) */}
+            {/* Floating Book Cover with 3D Tilt Glare + Side Editorial Info */}
             <section className="grid grid-cols-[152px_1fr] items-start gap-5 sm:grid-cols-[210px_1fr] sm:gap-8">
               <button
                 type="button"
                 onClick={onStartReading}
-                className="group relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/15 bg-[#15151A] shadow-[0_24px_60px_-14px_rgba(232,202,104,0.32)] transition duration-300 hover:scale-[1.02]"
+                onMouseMove={(e) => handleTiltMove(e, 6)}
+                onMouseLeave={handleTiltLeave}
+                className="fr-tilt-card group relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/15 bg-[#15151A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.8)]"
               >
                 {book.coverDataUrl ? (
                   <img
                     src={book.coverDataUrl}
                     alt={book.title}
+                    decoding="sync"
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -375,12 +403,15 @@ export function BookDossierView({
                   </div>
                 </div>
 
-                {/* Primary CTA */}
+                {/* Primary CTA (2+1 single accent + magnetic pull) */}
                 <div className="space-y-2.5">
                   <button
                     type="button"
                     onClick={onStartReading}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-xs font-semibold uppercase tracking-widest text-black transition hover:bg-[#E8CA68] sm:w-auto sm:px-7"
+                    onMouseMove={primaryCtaMagnetic.onMouseMove}
+                    onMouseLeave={primaryCtaMagnetic.onMouseLeave}
+                    style={primaryCtaMagnetic.style}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8CA68] px-5 py-3 text-xs font-semibold uppercase tracking-widest text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982] sm:w-auto sm:px-7"
                   >
                     <BookOpen className="h-4 w-4" />
                     <span>{book.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
@@ -520,6 +551,23 @@ export function BookDossierView({
           </div>
         )}
       </main>
+
+      {/* Floating Back-to-Top button */}
+      <AnimatePresence>
+        {showBackToTop && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Back to top"
+            className="fixed bottom-5 right-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#0B0B0E]/90 text-[#F3EEE3] shadow-popover backdrop-blur-md transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {selectedEntity && (

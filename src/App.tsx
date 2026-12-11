@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
 import { LibraryView } from './components/LibraryView';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -390,6 +390,7 @@ export function App() {
   }, []);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="paper-grain min-h-screen bg-[#060608] text-paper-ink">
       {!bootReady ? (
         <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3.5 bg-[#060608] text-white">
@@ -483,6 +484,7 @@ export function App() {
         )}
       </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowUp,
   BookOpen,
   FolderOpen,
   FolderSync,
@@ -13,6 +14,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  handleSpotlightMove,
+  handleTiltLeave,
+  handleTiltMove,
+  useHeroParallax,
+  useMagneticPull,
+  useScrollProgress,
+} from '../hooks/useStudioMotion';
 import { isDirectoryPickerSupported } from '../services/filePipeline';
 import type { BookRecord, FolderPermissionState, ReaderTheme } from '../types';
 
@@ -33,12 +42,13 @@ interface LibraryViewProps {
   onOpenSettings: () => void;
 }
 
-function CoverArtwork({ book }: { book: BookRecord }) {
+function CoverArtwork({ book, eager = false }: { book: BookRecord; eager?: boolean }) {
   if (book.coverDataUrl) {
     return (
       <img
         src={book.coverDataUrl}
         alt={book.title}
+        decoding={eager ? 'sync' : 'async'}
         className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
       />
     );
@@ -82,6 +92,9 @@ export function LibraryView({
 }: LibraryViewProps) {
   const isDarkTray = theme === 'obsidian';
   const isSepiaTray = theme === 'sepia';
+  const { scrolled, progress, showBackToTop } = useScrollProgress(24);
+  const heroParallax = useHeroParallax();
+  const primaryCtaMagnetic = useMagneticPull(5);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pullStartY, setPullStartY] = useState<number | null>(null);
@@ -137,15 +150,26 @@ export function LibraryView({
       onTouchEnd={handleTouchEnd}
       className="relative flex min-h-[100dvh] flex-col bg-[#060608] text-white"
     >
-      {/* Warm golden-amber radial glow on pitch-black upper stage (Dribbble BookVerse signature) */}
+      {/* Volumetric warm light shaft & subtle oversized architectural watermark */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[560px]"
+        className="fr-light-shaft pointer-events-none fixed inset-x-0 top-0 h-[580px] transition-transform duration-300 ease-out"
         style={{
-          background:
-            'radial-gradient(circle at 20% 34%, rgba(196, 158, 22, 0.34) 0%, rgba(118, 92, 10, 0.12) 34%, transparent 66%)',
+          transform: `translate3d(${(heroParallax.offset.x * -10).toFixed(1)}px, ${(heroParallax.offset.y * -8).toFixed(1)}px, 0)`,
         }}
       />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-14 flex justify-center overflow-hidden select-none"
+        style={{
+          transform: `translate3d(${(heroParallax.offset.x * -16).toFixed(1)}px, ${(heroParallax.offset.y * -10).toFixed(1)}px, 0)`,
+          transition: 'transform 260ms ease-out',
+        }}
+      >
+        <span className="whitespace-nowrap font-serif text-[128px] italic tracking-tight text-white/[0.03] sm:text-[184px]">
+          FrameRead
+        </span>
+      </div>
 
       {/* Pull-to-refresh indicator */}
       {pullDistance > 8 && (
@@ -160,9 +184,19 @@ export function LibraryView({
         </div>
       )}
 
-      {/* Minimal Top Bar: Circular Menu | Centered FRAMEREAD | Circular Settings */}
-      <header className="relative z-30 pt-safe">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-8">
+      {/* Shrinking Frosted-Glass Sticky Nav + Hairline Scroll Progress */}
+      <header
+        className={`sticky top-0 z-30 pt-safe transition-all duration-300 ${
+          scrolled
+            ? 'border-b border-white/10 bg-[#060608]/80 backdrop-blur-xl'
+            : 'border-b border-transparent bg-transparent'
+        }`}
+      >
+        <div
+          className={`mx-auto flex max-w-5xl items-center justify-between px-4 transition-all duration-300 sm:px-8 ${
+            scrolled ? 'py-2.5' : 'py-4'
+          }`}
+        >
           <div className="relative">
             <button
               type="button"
@@ -235,11 +269,20 @@ export function LibraryView({
             type="button"
             onClick={onOpenSettings}
             aria-label="Open settings"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/[0.06] text-white transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/[0.06] text-white transition hover:border-white/50"
           >
             <Settings className="h-4 w-4" />
           </button>
         </div>
+        {/* Hairline scroll progress bar */}
+        <div
+          aria-hidden="true"
+          className="h-[1.5px] origin-left bg-[#E8CA68]/80 transition-opacity duration-200"
+          style={{
+            transform: `scaleX(${progress})`,
+            opacity: scrolled ? 1 : 0,
+          }}
+        />
       </header>
 
       <input
@@ -256,8 +299,13 @@ export function LibraryView({
         }}
       />
 
-      {/* UPPER DARK STAGE: Sync Pill + Overlapping Editorial Cover Collage */}
-      <section className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-1 sm:px-8">
+      {/* UPPER DARK STAGE: Sync Pill + Overlapping Editorial Cover Collage with Desktop 3D Parallax */}
+      <section
+        ref={heroParallax.ref}
+        onMouseMove={heroParallax.onMouseMove}
+        onMouseLeave={heroParallax.onMouseLeave}
+        className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-1 sm:px-8"
+      >
         {/* One-tap permission re-confirmation pill */}
         {linkedFolderName && (folderPermission === 'prompt' || folderPermission === 'denied') && (
           <div className="mb-4 flex justify-center">
@@ -340,31 +388,36 @@ export function LibraryView({
                 </div>
               )}
 
-              {/* Featured Center Poster Cover */}
+              {/* Featured Center Poster Cover with 3D Tilt & Specular Glare */}
               <button
                 type="button"
                 onClick={() => onOpenDossier(continueBook)}
-                className="group relative z-20 aspect-[2/3] w-[166px] overflow-hidden rounded-2xl border border-white/20 bg-[#15151A] shadow-[0_26px_65px_-12px_rgba(0,0,0,0.9)] transition duration-300 hover:scale-[1.03] sm:w-[188px]"
+                onMouseMove={(e) => handleTiltMove(e, 6)}
+                onMouseLeave={handleTiltLeave}
+                className="fr-tilt-card group relative z-20 aspect-[2/3] w-[166px] overflow-hidden rounded-2xl border border-white/20 bg-[#15151A] shadow-[0_26px_65px_-12px_rgba(0,0,0,0.9)] sm:w-[188px]"
               >
-                <CoverArtwork book={continueBook} />
-                <span className="absolute right-2.5 top-2.5 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#E8CA68] backdrop-blur-sm">
+                <CoverArtwork book={continueBook} eager />
+                <span className="absolute right-2.5 top-2.5 rounded-full border border-white/15 bg-black/75 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#F3EEE3] backdrop-blur-sm">
                   {continueBook.percentage}%
                 </span>
               </button>
             </div>
 
-            {/* Featured Title & Direct Read / Dossier Actions */}
+            {/* Featured Title & 2+1 Color Discipline Primary CTA */}
             <div className="mt-4 text-center">
-              <h1 className="font-serif text-2xl font-medium tracking-tight text-white sm:text-3xl">
+              <h1 className="font-serif text-2xl font-medium tracking-tight text-[#F3EEE3] sm:text-3xl">
                 {continueBook.title}
               </h1>
-              <p className="mt-0.5 text-xs text-white/55">{continueBook.author}</p>
+              <p className="mt-0.5 font-serif text-xs italic text-white/55">{continueBook.author}</p>
 
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onOpenBook(continueBook)}
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-black transition hover:bg-[#E8CA68]"
+                  onMouseMove={primaryCtaMagnetic.onMouseMove}
+                  onMouseLeave={primaryCtaMagnetic.onMouseLeave}
+                  style={primaryCtaMagnetic.style}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#E8CA68] px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982]"
                 >
                   <BookOpen className="h-3.5 w-3.5" />
                   <span>{continueBook.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
@@ -373,7 +426,7 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => onOpenDossier(continueBook)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-4 py-2.5 text-xs font-medium text-white transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-[#F3EEE3] transition hover:border-white/45 hover:bg-white/[0.08]"
                 >
                   <span>Cast &amp; World</span>
                 </button>
@@ -424,10 +477,10 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                   isDarkTray
-                    ? 'bg-[#E8CA68] text-black hover:opacity-90'
-                    : 'bg-[#111114] text-white hover:bg-[#2C2C32]'
+                    ? 'border-white/20 bg-white/[0.06] text-[#F3EEE3] hover:border-white/45'
+                    : 'border-[#111114] bg-[#111114] text-[#F3EEE3] hover:bg-[#2C2C32]'
                 }`}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -515,8 +568,11 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => onOpenDossier(book)}
-                      className={`relative block aspect-[2/3] w-full overflow-hidden rounded-2xl border shadow-md transition duration-300 group-hover:-translate-y-0.5 ${
-                        isDarkTray ? 'border-white/15 bg-[#191920]' : 'border-black/10 bg-[#F2F0EB]'
+                      onMouseMove={isDarkTray ? handleSpotlightMove : undefined}
+                      className={`relative block aspect-[2/3] w-full overflow-hidden rounded-2xl border transition duration-300 group-hover:-translate-y-0.5 ${
+                        isDarkTray
+                          ? 'fr-spotlight-card border-white/15 bg-[#191920]'
+                          : 'border-black/10 bg-[#F2F0EB] shadow-sm'
                       }`}
                     >
                       <CoverArtwork book={book} />
@@ -577,6 +633,23 @@ export function LibraryView({
           )}
         </div>
       </section>
+
+      {/* Floating Back-to-Top button */}
+      <AnimatePresence>
+        {showBackToTop && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Back to top"
+            className="fixed bottom-5 right-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#0B0B0E]/90 text-[#F3EEE3] shadow-popover backdrop-blur-md transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
