@@ -16,7 +16,6 @@ import {
   handleSpotlightMove,
   handleTiltLeave,
   handleTiltMove,
-  useMagneticPull,
   useScrollProgress,
 } from '../hooks/useStudioMotion';
 import {
@@ -90,12 +89,12 @@ function EntityMiniCard({
             ) : (
               <MapPin className="h-5 w-5 text-white/35" />
             )}
-            <span className="font-mono text-[9px] uppercase tracking-wider text-white/40">
+            <span className="font-mono text-[9px] uppercase tracking-wider text-white/70">
               {entity.imageStatus === 'generating' ? 'Rendering...' : 'Tap to visualize'}
             </span>
           </div>
         )}
-        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#E8CA68] backdrop-blur-sm">
+        <span className="absolute left-2 top-2 rounded-full bg-black/80 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#E8CA68] backdrop-blur-sm">
           {entity.type}
         </span>
       </div>
@@ -104,7 +103,7 @@ function EntityMiniCard({
         <p className="truncate font-serif text-base font-medium text-white">
           {entity.canonicalName}
         </p>
-        <p className="truncate text-[11px] text-white/55">{entity.role}</p>
+        <p className="truncate text-[11px] text-white/70">{entity.role}</p>
         {entity.type === 'character' && safe.currentOutfit && (
           <p className="mt-2 line-clamp-2 flex items-start gap-1 text-[10px] leading-snug text-[#E8CA68]/85">
             <Shirt className="mt-0.5 h-3 w-3 shrink-0" />
@@ -163,7 +162,6 @@ export function BookDossierView({
   const [entityFilter, setEntityFilter] = useState<'all' | 'character' | 'location'>('all');
   const [selectedEntity, setSelectedEntity] = useState<StoryEntityRecord | null>(null);
   const { scrolled, progress, showBackToTop } = useScrollProgress(24);
-  const primaryCtaMagnetic = useMagneticPull(5);
 
   // Estimate current chapter index from progress for spoiler-safe viewing
   const estimatedChapter = useMemo(() => {
@@ -274,14 +272,14 @@ export function BookDossierView({
             <button
               type="button"
               onClick={() => setTab('about')}
-              className={`transition ${tab === 'about' ? 'font-semibold text-[#F3EEE3]' : 'text-white/45 hover:text-white/80'}`}
+              className={`transition ${tab === 'about' ? 'font-semibold text-[#F3EEE3]' : 'text-white/70 hover:text-white'}`}
             >
               About
             </button>
             <button
               type="button"
               onClick={() => setTab('world')}
-              className={`transition ${tab === 'world' ? 'font-semibold text-[#F3EEE3]' : 'text-white/45 hover:text-white/80'}`}
+              className={`transition ${tab === 'world' ? 'font-semibold text-[#F3EEE3]' : 'text-white/70 hover:text-white'}`}
             >
               Cast &amp; World
             </button>
@@ -310,10 +308,10 @@ export function BookDossierView({
             {/* Staggered Swiss-Editorial Typography Title Block */}
             <section className="relative pt-2">
               <div className="flex items-start justify-between gap-4">
-                <span className="font-mono text-[10px] text-white/45">
+                <span className="font-mono text-[10px] text-white/70">
                   ({book.format.toUpperCase()} · {book.percentage}%)
                 </span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/75">
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
                   {book.author.split(/\s+/).slice(-1)[0] || 'EDITION'}
                 </span>
               </div>
@@ -331,7 +329,7 @@ export function BookDossierView({
                 ))}
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-white/50">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-white/70">
                 <span>({book.author})</span>
                 {bible && <span>({bible.world.eraAndTimeline})</span>}
               </div>
@@ -351,6 +349,7 @@ export function BookDossierView({
                     src={book.coverDataUrl}
                     alt={book.title}
                     decoding="sync"
+                    fetchPriority="high"
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -362,7 +361,7 @@ export function BookDossierView({
                       <p className="line-clamp-3 font-serif text-base font-medium text-white">
                         {book.title}
                       </p>
-                      <p className="mt-1 text-[11px] text-white/55">{book.author}</p>
+                      <p className="mt-1 text-[11px] text-white/70">{book.author}</p>
                     </div>
                   </div>
                 )}
@@ -370,16 +369,16 @@ export function BookDossierView({
 
               <div className="flex flex-col justify-between space-y-5 pt-1">
                 <div className="space-y-3">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/50">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
                     {bible ? bible.world.genre : 'STORY BIBLE INDEXING'}
                   </p>
 
                   {bible ? (
-                    <p className="text-xs leading-relaxed text-white/75 sm:text-sm">
+                    <p className="max-w-[65ch] text-xs leading-relaxed text-white/80 sm:text-sm">
                       {bible.world.toneAndLighting}. Wardrobe rules locked to {bible.world.eraAndTimeline}.
                     </p>
                   ) : (
-                    <p className="text-xs leading-relaxed text-white/60">
+                    <p className="max-w-[65ch] text-xs leading-relaxed text-white/75">
                       Reading opening chapters to map characters, period clothes, and locations automatically.
                     </p>
                   )}
@@ -403,21 +402,18 @@ export function BookDossierView({
                   </div>
                 </div>
 
-                {/* Primary CTA (2+1 single accent + magnetic pull) */}
+                {/* Primary CTA */}
                 <div className="space-y-2.5">
                   <button
                     type="button"
                     onClick={onStartReading}
-                    onMouseMove={primaryCtaMagnetic.onMouseMove}
-                    onMouseLeave={primaryCtaMagnetic.onMouseLeave}
-                    style={primaryCtaMagnetic.style}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8CA68] px-5 py-3 text-xs font-semibold uppercase tracking-widest text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982] sm:w-auto sm:px-7"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8CA68] px-5 py-3 text-xs font-semibold uppercase tracking-widest text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982] active:scale-[0.98] sm:w-auto sm:px-7"
                   >
                     <BookOpen className="h-4 w-4" />
                     <span>{book.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
                   </button>
 
-                  <p className="font-mono text-[10px] text-white/45">
+                  <p className="max-w-[65ch] font-mono text-[10px] text-white/70">
                     Tap any dotted character or place name inside the book for instant X-Ray art &amp; clothes.
                   </p>
                 </div>
@@ -428,7 +424,7 @@ export function BookDossierView({
             {entities.length > 0 && (
               <section className="border-t border-white/10 pt-6">
                 <div className="mb-3 flex items-center justify-between">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/50">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
                     Discovered Cast &amp; Places
                   </span>
                   <button
@@ -495,7 +491,7 @@ export function BookDossierView({
                       <Clock className="h-3 w-3" />
                       <span>Era &amp; Timeline</span>
                     </div>
-                    <p className="mt-1.5 leading-relaxed text-white/85">{bible.world.eraAndTimeline}</p>
+                    <p className="mt-1.5 max-w-[65ch] leading-relaxed text-white/85">{bible.world.eraAndTimeline}</p>
                   </div>
 
                   <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5">
@@ -503,7 +499,7 @@ export function BookDossierView({
                       <Shirt className="h-3 w-3" />
                       <span>Wardrobe Rules</span>
                     </div>
-                    <p className="mt-1.5 leading-relaxed text-white/85">{bible.world.wardrobeRules}</p>
+                    <p className="mt-1.5 max-w-[65ch] leading-relaxed text-white/85">{bible.world.wardrobeRules}</p>
                   </div>
                 </div>
               </section>
@@ -520,7 +516,7 @@ export function BookDossierView({
                     className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-wider transition ${
                       entityFilter === f
                         ? 'bg-white font-semibold text-black'
-                        : 'border border-white/15 text-white/60 hover:text-white'
+                        : 'border border-white/15 text-white/70 hover:text-white'
                     }`}
                   >
                     {f === 'all' ? `All (${entities.length})` : f === 'character' ? `Cast (${charCount})` : `Places (${locCount})`}
@@ -532,7 +528,7 @@ export function BookDossierView({
             {filteredEntities.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center">
                 <p className="font-serif text-lg text-white">Indexing story world...</p>
-                <p className="mt-1 text-xs text-white/55">
+                <p className="mx-auto mt-1 max-w-[65ch] text-xs leading-relaxed text-white/70">
                   Characters, clothes, and locations appear automatically as chapters are scanned.
                 </p>
               </div>

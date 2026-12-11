@@ -18,8 +18,6 @@ import {
   handleSpotlightMove,
   handleTiltLeave,
   handleTiltMove,
-  useHeroParallax,
-  useMagneticPull,
   useScrollProgress,
 } from '../hooks/useStudioMotion';
 import { isDirectoryPickerSupported } from '../services/filePipeline';
@@ -49,6 +47,7 @@ function CoverArtwork({ book, eager = false }: { book: BookRecord; eager?: boole
         src={book.coverDataUrl}
         alt={book.title}
         decoding={eager ? 'sync' : 'async'}
+        fetchPriority={eager ? 'high' : undefined}
         className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
       />
     );
@@ -93,8 +92,6 @@ export function LibraryView({
   const isDarkTray = theme === 'obsidian';
   const isSepiaTray = theme === 'sepia';
   const { scrolled, progress, showBackToTop } = useScrollProgress(24);
-  const heroParallax = useHeroParallax();
-  const primaryCtaMagnetic = useMagneticPull(5);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pullStartY, setPullStartY] = useState<number | null>(null);
@@ -148,28 +145,13 @@ export function LibraryView({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="relative flex min-h-[100dvh] flex-col bg-[#060608] text-white"
+      className="relative flex min-h-[100dvh] flex-col overflow-x-hidden bg-[#060608] text-white"
     >
-      {/* Volumetric warm light shaft & subtle oversized architectural watermark */}
+      {/* Calm warm reading-lamp glow */}
       <div
         aria-hidden="true"
-        className="fr-light-shaft pointer-events-none fixed inset-x-0 top-0 h-[580px] transition-transform duration-300 ease-out"
-        style={{
-          transform: `translate3d(${(heroParallax.offset.x * -10).toFixed(1)}px, ${(heroParallax.offset.y * -8).toFixed(1)}px, 0)`,
-        }}
+        className="fr-light-shaft pointer-events-none fixed inset-x-0 top-0 h-[540px]"
       />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-14 flex justify-center overflow-hidden select-none"
-        style={{
-          transform: `translate3d(${(heroParallax.offset.x * -16).toFixed(1)}px, ${(heroParallax.offset.y * -10).toFixed(1)}px, 0)`,
-          transition: 'transform 260ms ease-out',
-        }}
-      >
-        <span className="whitespace-nowrap font-serif text-[128px] italic tracking-tight text-white/[0.03] sm:text-[184px]">
-          FrameRead
-        </span>
-      </div>
 
       {/* Pull-to-refresh indicator */}
       {pullDistance > 8 && (
@@ -299,13 +281,8 @@ export function LibraryView({
         }}
       />
 
-      {/* UPPER DARK STAGE: Sync Pill + Overlapping Editorial Cover Collage with Desktop 3D Parallax */}
-      <section
-        ref={heroParallax.ref}
-        onMouseMove={heroParallax.onMouseMove}
-        onMouseLeave={heroParallax.onMouseLeave}
-        className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-1 sm:px-8"
-      >
+      {/* UPPER DARK STAGE: Sync Pill + Overlapping Editorial Cover Collage */}
+      <section className="relative z-10 mx-auto w-full max-w-5xl px-4 pb-8 pt-1 sm:px-8">
         {/* One-tap permission re-confirmation pill */}
         {linkedFolderName && (folderPermission === 'prompt' || folderPermission === 'denied') && (
           <div className="mb-4 flex justify-center">
@@ -403,21 +380,18 @@ export function LibraryView({
               </button>
             </div>
 
-            {/* Featured Title & 2+1 Color Discipline Primary CTA */}
+            {/* Featured Title & Primary CTA */}
             <div className="mt-4 text-center">
               <h1 className="font-serif text-2xl font-medium tracking-tight text-[#F3EEE3] sm:text-3xl">
                 {continueBook.title}
               </h1>
-              <p className="mt-0.5 font-serif text-xs italic text-white/55">{continueBook.author}</p>
+              <p className="mt-0.5 font-serif text-xs italic text-white/70">{continueBook.author}</p>
 
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onOpenBook(continueBook)}
-                  onMouseMove={primaryCtaMagnetic.onMouseMove}
-                  onMouseLeave={primaryCtaMagnetic.onMouseLeave}
-                  style={primaryCtaMagnetic.style}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#E8CA68] px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982]"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#E8CA68] px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982] active:scale-[0.98]"
                 >
                   <BookOpen className="h-3.5 w-3.5" />
                   <span>{continueBook.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
@@ -453,7 +427,7 @@ export function LibraryView({
               <h2 className="font-sans text-lg font-bold tracking-tight sm:text-xl">
                 Library Shelf
               </h2>
-              <span className={`font-mono text-[11px] ${isDarkTray ? 'text-white/50' : 'text-[#6E6A63]'}`}>
+              <span className={`font-mono text-[11px] ${isDarkTray ? 'text-white/70' : 'text-[#59554E]'}`}>
                 {filteredBooks.length} {filteredBooks.length === 1 ? 'book' : 'books'}
               </span>
             </div>
@@ -493,16 +467,16 @@ export function LibraryView({
           {books.length > 0 && (
             <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative flex-1 sm:max-w-xs">
-                <Search className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${isDarkTray ? 'text-white/40' : 'text-[#7A766E]'}`} />
+                <Search className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${isDarkTray ? 'text-white/60' : 'text-[#59554E]'}`} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search title or author..."
-                  className={`w-full rounded-full border py-1.5 pl-9 pr-3 text-xs outline-none ${
+                  className={`w-full rounded-full border py-1.5 pl-9 pr-3 text-xs ${
                     isDarkTray
-                      ? 'border-white/15 bg-white/[0.05] text-white placeholder:text-white/40 focus:border-[#E8CA68]'
-                      : 'border-[#DFD8C8] bg-white/70 text-[#111114] placeholder:text-[#8E8A82] focus:border-[#B5841F]'
+                      ? 'border-white/15 bg-white/[0.05] text-white placeholder:text-white/55 focus:border-[#E8CA68]'
+                      : 'border-[#DFD8C8] bg-white/80 text-[#111114] placeholder:text-[#59554E] focus:border-[#B5841F]'
                   }`}
                 />
               </div>
@@ -519,8 +493,8 @@ export function LibraryView({
                           ? 'bg-[#E8CA68] font-semibold text-black'
                           : 'bg-[#111114] text-white'
                         : isDarkTray
-                          ? 'border border-white/15 text-white/60 hover:text-white'
-                          : 'border border-[#DFD8C8] text-[#6E6A63] hover:text-[#111114]'
+                          ? 'border border-white/15 text-white/70 hover:text-white'
+                          : 'border border-[#DFD8C8] text-[#59554E] hover:text-[#111114]'
                     }`}
                   >
                     {fmt}
@@ -531,8 +505,8 @@ export function LibraryView({
                   onClick={() => setSortBy((s) => (s === 'recent' ? 'title' : 'recent'))}
                   className={`rounded-full border px-3 py-1 font-mono text-[10px] uppercase tracking-wider transition ${
                     isDarkTray
-                      ? 'border-white/15 text-white/60 hover:border-[#E8CA68] hover:text-white'
-                      : 'border-[#DFD8C8] text-[#6E6A63] hover:border-[#B5841F] hover:text-[#111114]'
+                      ? 'border-white/15 text-white/70 hover:border-[#E8CA68] hover:text-white'
+                      : 'border-[#DFD8C8] text-[#59554E] hover:border-[#B5841F] hover:text-[#111114]'
                   }`}
                 >
                   Sort: {sortBy}
@@ -551,7 +525,7 @@ export function LibraryView({
               <p className="font-serif text-lg">
                 {books.length === 0 ? 'Your shelf is quiet' : 'No matching volumes'}
               </p>
-              <p className={`mx-auto mt-1 max-w-sm text-xs ${isDarkTray ? 'text-white/55' : 'text-[#6E6A63]'}`}>
+              <p className={`mx-auto mt-1 max-w-[65ch] text-xs leading-relaxed ${isDarkTray ? 'text-white/70' : 'text-[#59554E]'}`}>
                 {books.length === 0
                   ? 'Import .epub or .pdf files, link your local Downloads folder, or share any book from Android.'
                   : 'Try clearing your search or format filter.'}
@@ -608,13 +582,13 @@ export function LibraryView({
                     >
                       {book.title}
                     </h3>
-                    <p className={`mt-0.5 truncate text-[11px] ${isDarkTray ? 'text-white/50' : 'text-[#7A766E]'}`}>
+                    <p className={`mt-0.5 truncate text-[11px] ${isDarkTray ? 'text-white/70' : 'text-[#59554E]'}`}>
                       {book.author}
                     </p>
                     <div className="mt-1.5 flex items-center gap-2">
                       <div
                         className={`h-[3px] flex-1 overflow-hidden rounded-full ${
-                          isDarkTray ? 'bg-white/10' : 'bg-[#E6E0D4]'
+                          isDarkTray ? 'bg-white/15' : 'bg-[#E6E0D4]'
                         }`}
                       >
                         <div
@@ -622,7 +596,7 @@ export function LibraryView({
                           className={`h-full rounded-full ${isDarkTray ? 'bg-[#E8CA68]' : 'bg-[#B5841F]'}`}
                         />
                       </div>
-                      <span className={`font-mono text-[10px] ${isDarkTray ? 'text-white/50' : 'text-[#7A766E]'}`}>
+                      <span className={`font-mono text-[10px] ${isDarkTray ? 'text-white/70' : 'text-[#59554E]'}`}>
                         {book.percentage}%
                       </span>
                     </div>

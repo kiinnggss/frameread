@@ -74,6 +74,12 @@ body,
   background-color: var(--fr-accent-soft);
 }
 
+/* Visible keyboard focus rings across light, sepia, obsidian, and frosted surfaces */
+:is(a, button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
+  outline: 2px solid var(--fr-accent);
+  outline-offset: 2px;
+}
+
 /* Editorial thin scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

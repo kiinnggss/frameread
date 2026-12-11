@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined') return false;
@@ -46,61 +46,6 @@ export function useScrollProgress(compactThreshold = 28) {
   }, [compactThreshold]);
 
   return state;
-}
-
-/**
- * Subtle multi-layer pointer parallax for desktop hero stages.
- * Automatically returns {0, 0} on touch devices and reduced-motion.
- */
-export function useHeroParallax() {
-  const ref = useRef<HTMLElement | null>(null);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-
-  const onMouseMove = useCallback((e: React.MouseEvent<HTMLElement>) => {
-    if (!hasFinePointer() || prefersReducedMotion() || !ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
-    const ny = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
-    setOffset({ x: nx, y: ny });
-  }, []);
-
-  const onMouseLeave = useCallback(() => {
-    setOffset({ x: 0, y: 0 });
-  }, []);
-
-  return { ref, offset, onMouseMove, onMouseLeave };
-}
-
-/**
- * Restrained magnetic pull for primary CTA buttons on fine pointers.
- */
-export function useMagneticPull(strength = 5) {
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-
-  const onMouseMove = useCallback(
-    (e: React.MouseEvent<HTMLElement>) => {
-      if (!hasFinePointer() || prefersReducedMotion()) return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const nx = (e.clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width / 2);
-      const ny = (e.clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height / 2);
-      setPos({ x: nx * strength, y: ny * strength });
-    },
-    [strength],
-  );
-
-  const onMouseLeave = useCallback(() => {
-    setPos({ x: 0, y: 0 });
-  }, []);
-
-  const style: React.CSSProperties =
-    pos.x === 0 && pos.y === 0
-      ? { transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' }
-      : {
-          transform: `translate3d(${pos.x.toFixed(2)}px, ${pos.y.toFixed(2)}px, 0)`,
-          transition: 'transform 90ms ease-out',
-        };
-
-  return { onMouseMove, onMouseLeave, style };
 }
 
 /**
