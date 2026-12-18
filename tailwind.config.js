@@ -17,6 +17,7 @@ export default {
           muted: 'var(--fr-muted)',
           hairline: 'var(--fr-hairline)',
           accent: 'var(--fr-accent)',
+          accentInk: 'var(--fr-accent-ink)',
           accentSoft: 'var(--fr-accent-soft)',
         },
       },

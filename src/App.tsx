@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LibraryView } from './components/LibraryView';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { createStarterBook } from './data/starterBook';
@@ -82,9 +83,9 @@ export function App() {
     document.documentElement.setAttribute('data-theme', settings.theme);
     const meta = document.getElementById('meta-theme-color');
     if (meta) {
-      meta.setAttribute('content', activeBook ? THEME_META_COLORS[settings.theme] : '#060608');
+      meta.setAttribute('content', THEME_META_COLORS[settings.theme]);
     }
-  }, [settings.theme, activeBook]);
+  }, [settings.theme]);
 
   const refreshLibrary = useCallback(async () => {
     const all = await listBooks();
@@ -257,45 +258,49 @@ export function App() {
     };
   }, [handleOpenBook, refreshLibrary, showTransientBanner]);
 
-  const handleUpdateSettings = useCallback(
-    async (patch: Partial<AppSettings>) => {
-      const next: AppSettings = { ...settings, ...patch };
-      setSettings(next);
-      await saveSettings(next);
-    },
-    [settings],
-  );
+  const handleUpdateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    let nextSettings: AppSettings | null = null;
+    setSettings((prev) => {
+      nextSettings = { ...prev, ...patch };
+      return nextSettings;
+    });
+    if (nextSettings) {
+      await saveSettings(nextSettings);
+    }
+  }, []);
 
-  const handleUpdateTypography = useCallback(
-    (nextTypography: TypographySettings) => {
-      const next: AppSettings = { ...settings, typography: nextTypography };
-      setSettings(next);
+  const handleUpdateTypography = useCallback((nextTypography: TypographySettings) => {
+    setSettings((prev) => {
+      const next: AppSettings = { ...prev, typography: nextTypography };
       void saveSettings(next);
-    },
-    [settings],
-  );
+      return next;
+    });
+  }, []);
 
-  const handleUpdateAudiobookPrefs = useCallback(
-    (patch: Partial<AudiobookPreferences>) => {
+  const handleUpdateAudiobookPrefs = useCallback((patch: Partial<AudiobookPreferences>) => {
+    setSettings((prev) => {
       const next: AppSettings = {
-        ...settings,
+        ...prev,
         audiobook: {
           ...DEFAULT_AUDIOBOOK_PREFS,
-          ...(settings.audiobook ?? {}),
+          ...(prev.audiobook ?? {}),
           ...patch,
         },
       };
-      setSettings(next);
       void saveSettings(next);
-    },
-    [settings],
-  );
+      return next;
+    });
+  }, []);
 
   const handleCycleTheme = useCallback(() => {
-    const idx = THEME_CYCLE.indexOf(settings.theme);
-    const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
-    void handleUpdateSettings({ theme: nextTheme });
-  }, [handleUpdateSettings, settings.theme]);
+    setSettings((prev) => {
+      const idx = THEME_CYCLE.indexOf(prev.theme);
+      const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+      const next: AppSettings = { ...prev, theme: nextTheme };
+      void saveSettings(next);
+      return next;
+    });
+  }, []);
 
   const handleLinkFolder = useCallback(async () => {
     setSyncing(true);
@@ -362,7 +367,7 @@ export function App() {
         const result = await ingestSelectedFiles(files);
         await refreshLibrary();
         if (result.addedBooks.length === 1) {
-          handleOpenDossier(result.addedBooks[0]);
+          await handleOpenBook(result.addedBooks[0]);
         } else if (result.addedBooks.length > 1) {
           showTransientBanner(`Imported ${result.addedBooks.length} books to your offline library.`);
         } else if (result.skippedDuplicates > 0) {
@@ -374,7 +379,7 @@ export function App() {
         setSyncing(false);
       }
     },
-    [handleOpenDossier, refreshLibrary, showTransientBanner],
+    [handleOpenBook, refreshLibrary, showTransientBanner],
   );
 
   const handleDeleteBook = useCallback(async (bookId: string) => {
@@ -391,68 +396,85 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="paper-grain min-h-screen bg-[#060608] text-paper-ink">
+    <div className="paper-grain min-h-screen bg-paper-bg text-paper-ink">
       {!bootReady ? (
-        <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3.5 bg-[#060608] text-white">
+        <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3.5 bg-paper-bg text-paper-ink">
           <img
             src={`${import.meta.env.BASE_URL}favicon.svg`}
             alt="FrameRead"
-            className="h-14 w-14 rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.65)] ring-1 ring-[#E8CA68]/25"
+            className="h-14 w-14 rounded-2xl border border-paper-hairline shadow-editorial"
           />
-          <span className="font-sans text-sm font-semibold tracking-[0.28em] text-white/90">
+          <span className="font-sans text-sm font-semibold tracking-[0.26em] text-paper-ink">
             FRAMEREAD
           </span>
         </div>
       ) : activeBook ? (
-        <Suspense
-          fallback={
-            <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-paper-bg text-paper-ink">
-              <Loader2 className="h-5 w-5 animate-spin text-paper-accent" />
-              <p className="font-mono text-[11px] uppercase tracking-widest text-paper-muted">
-                Opening Reader...
-              </p>
-            </div>
-          }
+        <ErrorBoundary
+          fallbackTitle="Could not open reader"
+          onReset={() => {
+            setActiveBook(null);
+            void refreshLibrary();
+          }}
         >
-          <ReaderView
-            book={activeBook}
-            theme={settings.theme}
-            typography={settings.typography}
-            pdfDarkInvert={settings.pdfDarkInvert}
-            xrayEnabled={settings.xrayEnabled}
-            pollinationsApiKey={settings.pollinationsApiKey}
-            promptProvider={settings.promptProvider}
-            promptApiKey={settings.promptApiKey}
-            audiobookPrefs={settings.audiobook}
-            onThemeChange={(theme) => void handleUpdateSettings({ theme })}
-            onTypographyChange={handleUpdateTypography}
-            onAudiobookPrefsChange={handleUpdateAudiobookPrefs}
-            onPdfDarkInvertChange={(pdfDarkInvert) => void handleUpdateSettings({ pdfDarkInvert })}
-            onXrayEnabledChange={(xrayEnabled) => void handleUpdateSettings({ xrayEnabled })}
-            onBookUpdated={handleBookUpdated}
-            onBack={handleReturnFromReader}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-paper-bg text-paper-ink">
+                <Loader2 className="h-5 w-5 animate-spin text-paper-accent" />
+                <p className="font-mono text-xs uppercase tracking-widest text-paper-muted">
+                  Opening Reader...
+                </p>
+              </div>
+            }
+          >
+            <ReaderView
+              book={activeBook}
+              theme={settings.theme}
+              typography={settings.typography}
+              pdfDarkInvert={settings.pdfDarkInvert}
+              xrayEnabled={settings.xrayEnabled}
+              pollinationsApiKey={settings.pollinationsApiKey}
+              promptProvider={settings.promptProvider}
+              promptApiKey={settings.promptApiKey}
+              audiobookPrefs={settings.audiobook}
+              onThemeChange={(theme) => void handleUpdateSettings({ theme })}
+              onTypographyChange={handleUpdateTypography}
+              onAudiobookPrefsChange={handleUpdateAudiobookPrefs}
+              onPdfDarkInvertChange={(pdfDarkInvert) => void handleUpdateSettings({ pdfDarkInvert })}
+              onXrayEnabledChange={(xrayEnabled) => void handleUpdateSettings({ xrayEnabled })}
+              onBookUpdated={handleBookUpdated}
+              onOpenSettings={handleOpenSettings}
+              onBack={handleReturnFromReader}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : dossierBook ? (
-        <Suspense
-          fallback={
-            <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-[#060608] text-white">
-              <Loader2 className="h-5 w-5 animate-spin text-[#E8CA68]" />
-              <p className="font-mono text-[11px] uppercase tracking-widest text-white/55">
-                Loading Dossier...
-              </p>
-            </div>
-          }
+        <ErrorBoundary
+          fallbackTitle="Could not open book details"
+          onReset={() => {
+            setDossierBook(null);
+            void refreshLibrary();
+          }}
         >
-          <BookDossierView
-            book={dossierBook}
-            pollinationsApiKey={settings.pollinationsApiKey}
-            promptProvider={settings.promptProvider}
-            promptApiKey={settings.promptApiKey}
-            onStartReading={() => void handleOpenBook(dossierBook)}
-            onBack={handleReturnFromDossier}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-paper-bg text-paper-ink">
+                <Loader2 className="h-5 w-5 animate-spin text-paper-accent" />
+                <p className="font-mono text-xs uppercase tracking-widest text-paper-muted">
+                  Loading Book Details...
+                </p>
+              </div>
+            }
+          >
+            <BookDossierView
+              book={dossierBook}
+              pollinationsApiKey={settings.pollinationsApiKey}
+              promptProvider={settings.promptProvider}
+              promptApiKey={settings.promptApiKey}
+              onStartReading={() => void handleOpenBook(dossierBook)}
+              onBack={handleReturnFromDossier}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <LibraryView
           books={books}

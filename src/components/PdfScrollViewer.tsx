@@ -33,6 +33,7 @@ interface PdfPageSlotProps {
   estimatedHeight: number;
   zoom: number;
   pageFilter: string;
+  invertHighlights: boolean;
   highlights: HighlightRecord[];
   registerSlotRef: (page: number, el: HTMLDivElement | null) => void;
   onSelect: (selection: SelectionContext | null) => void;
@@ -45,6 +46,7 @@ function PdfPageSlot({
   estimatedHeight,
   zoom,
   pageFilter,
+  invertHighlights,
   highlights,
   registerSlotRef,
   onSelect,
@@ -193,7 +195,7 @@ function PdfPageSlot({
                     height: `${r.height * 100}%`,
                     backgroundColor: fillColor,
                   }}
-                  className="absolute rounded-[2px] mix-blend-multiply"
+                  className={`absolute rounded-[2px] ${invertHighlights ? 'mix-blend-screen' : 'mix-blend-multiply'}`}
                 />
               ));
             })}
@@ -399,6 +401,7 @@ export const PdfScrollViewer = forwardRef<PdfScrollViewerHandle, PdfScrollViewer
               estimatedHeight={estimatedHeight}
               zoom={zoom}
               pageFilter={pageFilter}
+              invertHighlights={theme === 'obsidian' && pdfDarkInvert}
               highlights={highlightsByPage.get(num) ?? []}
               registerSlotRef={registerSlotRef}
               onSelect={onSelect}

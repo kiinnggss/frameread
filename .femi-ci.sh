@@ -67,6 +67,12 @@ if (!html.includes("manifest.webmanifest")) {
 if (!html.includes("viewport-fit=cover")) {
   throw new Error("dist/index.html missing mobile viewport-fit=cover");
 }
+if (html.includes("fonts.googleapis.com")) {
+  throw new Error("dist/index.html still references remote fonts.googleapis.com");
+}
+if (!fs.existsSync(path.join(distDir, "fonts.css")) || !fs.existsSync(path.join(distDir, "fonts", "newsreader-latin.woff2"))) {
+  throw new Error("Self-hosted fonts.css or WOFF2 assets missing from dist");
+}
 
 for (const mood of ["warm", "mystery", "dread", "action", "melancholy", "wonder"]) {
   const audioFile = path.join(distDir, "audio", `mood-${mood}.mp3`);
@@ -208,7 +214,7 @@ if command -v google-chrome >/dev/null 2>&1; then
       throw new Error(`Mobile horizontal overflow detected: scrollWidth=${libraryState.scrollWidth} > innerWidth=${libraryState.innerWidth}`);
     }
 
-    // Open Book Dossier and verify Swiss-editorial About + Cast & World Story Bible
+    // Open Book Dossier and verify About + Cast & World Story Bible
     await evalJs(`(() => {
       const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Cast & World"));
       if (!btn) throw new Error("Cast & World button not found");
@@ -219,7 +225,7 @@ if command -v google-chrome >/dev/null 2>&1; then
     for (let i = 0; i < 24; i++) {
       await new Promise((r) => setTimeout(r, 250));
       const text = await evalJs(`(() => document.body.innerText || "")()`);
-      if (text.includes("Sherlock Holmes") && text.includes("BASKERVILLES")) {
+      if (text.includes("Sherlock Holmes") && text.toUpperCase().includes("BASKERVILLES")) {
         dossierOk = true;
         break;
       }
@@ -229,10 +235,10 @@ if command -v google-chrome >/dev/null 2>&1; then
     }
     console.log("Mobile 390x844 Book Dossier + Story Bible verified.");
 
-    // Launch Reader from Dossier and verify epubjs iframe + single-tap X-Ray entity link
+    // Launch Reader from Dossier and verify epubjs iframe renders cleanly with X-Ray underlines OFF by default
     await evalJs(`(() => {
-      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Open Edition") || b.textContent?.includes("Resume Reading"));
-      if (!btn) throw new Error("Open Edition button not found in Dossier");
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Start Reading") || b.textContent?.includes("Resume Reading"));
+      if (!btn) throw new Error("Start Reading button not found in Dossier");
       btn.click();
     })()`);
 
@@ -251,46 +257,77 @@ if command -v google-chrome >/dev/null 2>&1; then
           innerWidth: window.innerWidth,
         };
       })()`);
-      if (readerState.iframeHasChapter && readerState.entityLinks > 0) break;
+      if (readerState.iframeHasChapter) break;
     }
 
-    console.log("Mobile 390x844 EPUB reader + X-Ray state:", readerState);
+    console.log("Mobile 390x844 EPUB reader state:", readerState);
     if (!readerState.hasIframe || !readerState.iframeHasChapter) {
       throw new Error("EPUB engine did not render Chapter I inside iframe. Errors: " + JSON.stringify(errors));
     }
-    if (readerState.entityLinks === 0) {
-      throw new Error("X-Ray .fr-entity-link spans were not annotated inside EPUB iframe.");
+    if (readerState.entityLinks !== 0) {
+      throw new Error("X-Ray underlines should be OFF by default.");
     }
     if (readerState.scrollWidth > readerState.innerWidth + 1) {
       throw new Error(`Reader mobile overflow: scrollWidth=${readerState.scrollWidth} > innerWidth=${readerState.innerWidth}`);
     }
 
-    // Open Story Audiobook dock via headphones button and verify Auto · Mystery vibe pill renders
+    // Open Audiobook dock from More reader tools (since no API keys are configured) and verify controls
     await evalJs(`(() => {
-      const btn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Toggle Story Audiobook player");
-      if (!btn) throw new Error("Audiobook headphones button not found");
-      btn.click();
+      const moreBtn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "More reader tools");
+      if (!moreBtn) throw new Error("More reader tools button not found");
+      moreBtn.click();
+    })()`);
+    await new Promise((r) => setTimeout(r, 200));
+    await evalJs(`(() => {
+      const audioBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Audiobook Player"));
+      if (!audioBtn) throw new Error("Audiobook Player menu item not found");
+      audioBtn.click();
     })()`);
 
     let audioDockOk = false;
     for (let i = 0; i < 16; i++) {
       await new Promise((r) => setTimeout(r, 200));
       const text = await evalJs(`(() => document.body.innerText || "")()`);
-      if (text.includes("Listen") && text.includes("Auto")) {
+      if (text.includes("Listen") && text.includes("Auto") && text.includes("Open Settings")) {
         audioDockOk = true;
         break;
       }
     }
     if (!audioDockOk) {
-      throw new Error("Story Audiobook dock did not open with Listen + Auto vibe controls.");
+      throw new Error("Story Audiobook dock did not open with Listen + Auto + Open Settings controls.");
     }
     await evalJs(`(() => {
       const closeBtn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Close audiobook player");
       if (closeBtn) closeBtn.click();
     })()`);
-    console.log("Story Audiobook + Vibe Soundtrack dock verified.");
+    console.log("Story Audiobook + Soundtrack dock verified.");
 
-    // Single-tap an entity link inside iframe and verify Entity X-Ray Sheet opens with clothes/context
+    // Opt in to Character Underlines via More reader tools, then single-tap an entity link
+    await evalJs(`(() => {
+      const moreBtn = Array.from(document.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "More reader tools");
+      if (!moreBtn) throw new Error("More reader tools button not found");
+      moreBtn.click();
+    })()`);
+    await new Promise((r) => setTimeout(r, 200));
+    await evalJs(`(() => {
+      const toggleBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Character Underlines"));
+      if (!toggleBtn) throw new Error("Character Underlines toggle not found");
+      toggleBtn.click();
+    })()`);
+
+    let hasLinksAfterToggle = false;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const count = await evalJs(`(() => document.querySelector("iframe")?.contentDocument?.querySelectorAll(".fr-entity-link")?.length || 0)()`);
+      if (count > 0) {
+        hasLinksAfterToggle = true;
+        break;
+      }
+    }
+    if (!hasLinksAfterToggle) {
+      throw new Error("Toggling Character Underlines ON did not annotate .fr-entity-link spans.");
+    }
+
     await evalJs(`(() => {
       const iframe = document.querySelector("iframe");
       const link = iframe?.contentDocument?.querySelector(".fr-entity-link");
@@ -303,7 +340,7 @@ if command -v google-chrome >/dev/null 2>&1; then
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 200));
       lastBody = await evalJs(`(() => document.body.innerText || "")()`);
-      if (lastBody.toUpperCase().includes("CONTEXT IN STORY")) {
+      if (lastBody.toUpperCase().includes("IN STORY")) {
         xrayOpened = true;
         break;
       }
@@ -311,7 +348,7 @@ if command -v google-chrome >/dev/null 2>&1; then
     if (!xrayOpened) {
       throw new Error("Tapping .fr-entity-link did not open Entity X-Ray Sheet. Body: " + lastBody.slice(0, 400));
     }
-    console.log("Single-tap Entity X-Ray Sheet verified.");
+    console.log("Opt-in Character Underlines + Entity X-Ray Sheet verified.");
 
     // Verify Back closes X-Ray sheet -> Back returns to Dossier -> Back returns to Library
     await evalJs(`(() => { window.history.back(); })()`);

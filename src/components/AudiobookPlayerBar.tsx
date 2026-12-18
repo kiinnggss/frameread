@@ -61,6 +61,7 @@ interface AudiobookPlayerBarProps {
   startTarget?: AudiobookStartTarget | null;
   onRequestSyncToPage?: () => { chapterArrayIdx: number; blockIdx: number } | null;
   onSavePrefs?: (patch: Partial<AudiobookPreferences>) => void;
+  onOpenSettings?: () => void;
   onClose: () => void;
 }
 
@@ -82,6 +83,7 @@ export function AudiobookPlayerBar({
   startTarget,
   onRequestSyncToPage,
   onSavePrefs,
+  onOpenSettings,
   onClose,
 }: AudiobookPlayerBarProps) {
   const cloudKeys: CloudNarratorKeys = useMemo(
@@ -723,21 +725,21 @@ export function AudiobookPlayerBar({
       <AnimatePresence>
         {showMixer && (
           <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            transition={{ duration: 0.18 }}
-            className="mb-2 max-h-[60dvh] overflow-y-auto rounded-3xl border border-white/15 bg-[#0B0B0E]/95 p-4 text-[#F2EFE8] shadow-popover backdrop-blur-xl"
+            exit={{ opacity: 0, y: 10, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="glass-surface mb-2 max-h-[60dvh] overflow-y-auto rounded-3xl border border-paper-hairline p-4 text-paper-ink shadow-popover"
           >
             {/* Mood selector */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Music2 className="h-3.5 w-3.5 text-[#E8CA68]" />
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#E8CA68]">
+                <Music2 className="h-3.5 w-3.5 text-paper-accent" />
+                <p className="font-mono text-[11px] uppercase tracking-wider text-paper-accent">
                   Story Soundtrack Vibe
                 </p>
               </div>
-              <span className="font-mono text-[10px] text-white/45">
+              <span className="font-mono text-[11px] text-paper-muted">
                 {musicMode === 'off'
                   ? 'Music muted'
                   : musicMode === 'auto'
@@ -750,10 +752,10 @@ export function AudiobookPlayerBar({
               <button
                 type="button"
                 onClick={() => handleSelectMusicMode('auto')}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-medium transition ${
                   musicMode === 'auto'
-                    ? 'bg-[#E8CA68] text-black'
-                    : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                    ? 'bg-paper-accent font-semibold text-paper-accentInk'
+                    : 'border border-paper-hairline bg-paper-surface/60 text-paper-muted hover:border-paper-accent hover:text-paper-ink'
                 }`}
               >
                 Auto (Story)
@@ -761,10 +763,10 @@ export function AudiobookPlayerBar({
               <button
                 type="button"
                 onClick={() => handleSelectMusicMode('off')}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                className={`min-h-[34px] rounded-full px-3.5 py-1 text-xs font-medium transition ${
                   musicMode === 'off'
-                    ? 'bg-white text-black'
-                    : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                    ? 'bg-paper-ink text-paper-bg'
+                    : 'border border-paper-hairline bg-paper-surface/60 text-paper-muted hover:border-paper-accent hover:text-paper-ink'
                 }`}
               >
                 Off
@@ -777,12 +779,12 @@ export function AudiobookPlayerBar({
                     key={m.id}
                     type="button"
                     onClick={() => handleSelectMusicMode(m.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium transition ${
                       selected
-                        ? 'bg-white text-black'
+                        ? 'bg-paper-ink text-paper-bg'
                         : activeInAuto
-                          ? 'border border-[#E8CA68]/60 bg-[#E8CA68]/15 text-[#E8CA68]'
-                          : 'border border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30'
+                          ? 'border border-paper-accent/60 bg-paper-accentSoft text-paper-accent'
+                          : 'border border-paper-hairline bg-paper-surface/60 text-paper-muted hover:border-paper-accent hover:text-paper-ink'
                     }`}
                   >
                     <span
@@ -796,24 +798,24 @@ export function AudiobookPlayerBar({
             </div>
 
             {musicMode !== 'off' && (
-              <p className="mt-2 text-[11px] text-white/50">{moodMeta.description}</p>
+              <p className="mt-2 text-xs text-paper-muted">{moodMeta.description}</p>
             )}
 
             {/* Music Volume */}
-            <div className="mt-3.5 flex items-center gap-3 border-t border-white/10 pt-3">
+            <div className="mt-3.5 flex items-center gap-3 border-t border-paper-hairline pt-3">
               <button
                 type="button"
                 onClick={() => setMusicVolume((v) => (v > 0 ? 0 : 0.35))}
                 aria-label="Toggle music mute"
-                className="text-white/70 hover:text-white"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-paper-muted hover:bg-paper-surface hover:text-paper-ink"
               >
                 {musicVolume === 0 || musicMode === 'off' ? (
                   <VolumeX className="h-4 w-4" />
                 ) : (
-                  <Volume2 className="h-4 w-4 text-[#E8CA68]" />
+                  <Volume2 className="h-4 w-4 text-paper-accent" />
                 )}
               </button>
-              <span className="w-14 font-mono text-[10px] uppercase tracking-wider text-white/55">
+              <span className="w-12 font-mono text-[11px] uppercase tracking-wider text-paper-muted">
                 Music
               </span>
               <input
@@ -830,26 +832,26 @@ export function AudiobookPlayerBar({
                 aria-label="Background music volume"
                 className="fr-slider flex-1"
               />
-              <span className="w-8 text-right font-mono text-[10px] text-white/60">
+              <span className="w-10 text-right font-mono text-xs tabular-nums text-paper-muted">
                 {musicMode === 'off' ? '0%' : `${Math.round(musicVolume * 100)}%`}
               </span>
             </div>
 
             {/* Narration Speed */}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-paper-hairline pt-3">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
                 Speed
               </span>
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1.5">
                 {SPEED_OPTIONS.map((sp) => (
                   <button
                     key={sp}
                     type="button"
                     onClick={() => handleRateChange(sp)}
-                    className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] transition ${
+                    className={`min-h-[32px] rounded-full px-3 py-0.5 font-mono text-[11px] tabular-nums transition ${
                       rate === sp
-                        ? 'bg-[#E8CA68] font-semibold text-black'
-                        : 'border border-white/15 text-white/70 hover:text-white'
+                        ? 'bg-paper-accent font-semibold text-paper-accentInk'
+                        : 'border border-paper-hairline text-paper-muted hover:text-paper-ink'
                     }`}
                   >
                     {sp}x
@@ -858,22 +860,22 @@ export function AudiobookPlayerBar({
               </div>
             </div>
 
-            {/* Studio Provider Switcher (when both Pollinations and Gemini keys are saved) */}
+            {/* Studio Provider Switcher */}
             {availableProviders.length > 1 && (
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
-                  Studio Engine
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-paper-hairline pt-3">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
+                  Voice Engine
                 </span>
-                <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-0.5">
+                <div className="inline-flex rounded-full border border-paper-hairline bg-paper-surface/60 p-0.5">
                   {availableProviders.map((prov) => (
                     <button
                       key={prov}
                       type="button"
                       onClick={() => handleSwitchProvider(prov)}
-                      className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
+                      className={`min-h-[32px] rounded-full px-3.5 py-1 text-xs font-medium capitalize transition ${
                         activeProvider === prov
-                          ? 'bg-[#E8CA68] text-black'
-                          : 'text-white/75 hover:text-white'
+                          ? 'bg-paper-accent font-semibold text-paper-accentInk'
+                          : 'text-paper-muted hover:text-paper-ink'
                       }`}
                     >
                       {prov}
@@ -883,21 +885,21 @@ export function AudiobookPlayerBar({
               </div>
             )}
 
-            {/* Narrator Gender (Female / Male) */}
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-white/55">
-                Studio Narrator
+            {/* Narrator Gender */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-paper-hairline pt-3">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
+                Narrator
               </span>
-              <div className="inline-flex rounded-full border border-white/15 bg-white/[0.04] p-0.5">
+              <div className="inline-flex rounded-full border border-paper-hairline bg-paper-surface/60 p-0.5">
                 {(['female', 'male'] as NarratorGender[]).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => handleGenderChange(g)}
-                    className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
+                    className={`min-h-[32px] rounded-full px-3.5 py-1 text-xs font-medium capitalize transition ${
                       narratorGender === g
-                        ? 'bg-[#E8CA68] text-black'
-                        : 'text-white/75 hover:text-white'
+                        ? 'bg-paper-accent font-semibold text-paper-accentInk'
+                        : 'text-paper-muted hover:text-paper-ink'
                     }`}
                   >
                     {g}
@@ -906,29 +908,38 @@ export function AudiobookPlayerBar({
               </div>
             </div>
 
-            {/* Studio Voice Selector + Chapter Jump */}
-            <div className="mt-3 flex flex-col gap-2.5 border-t border-white/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            {/* Voice Selector + Chapter Jump */}
+            <div className="mt-3 flex flex-col gap-2.5 border-t border-paper-hairline pt-3 sm:flex-row sm:items-center sm:justify-between">
               {cloudVoiceOptions.length > 0 ? (
                 <label className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-white/55">
+                  <span className="shrink-0 font-mono text-[11px] uppercase tracking-wider text-paper-muted">
                     Voice
                   </span>
                   <select
                     value={cloudVoiceId}
                     onChange={(e) => handleVoiceChange(e.target.value)}
-                    className="min-w-0 flex-1 truncate rounded-xl border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#E8CA68]"
+                    className="min-h-[38px] min-w-0 flex-1 truncate rounded-xl border border-paper-hairline bg-paper-surface px-2.5 py-1.5 text-xs text-paper-ink outline-none focus:border-paper-accent"
                   >
                     {cloudVoiceOptions.map((v) => (
-                      <option key={v.id} value={v.id} className="bg-[#0B0B0E] text-white">
+                      <option key={v.id} value={v.id} className="bg-paper-bg text-paper-ink">
                         {v.label}
                       </option>
                     ))}
                   </select>
                 </label>
               ) : (
-                <p className="text-[11px] text-white/55">
-                  Add a free Pollinations or Gemini key in Settings to unlock Studio voices.
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-paper-muted">
+                  <span>Add a free Pollinations or Gemini key to enable narration.</span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="font-medium text-paper-accent underline underline-offset-4"
+                    >
+                      Open Settings
+                    </button>
+                  )}
+                </div>
               )}
 
               {chapters.length > 1 && (
@@ -937,19 +948,19 @@ export function AudiobookPlayerBar({
                     type="button"
                     disabled={chapterIdx <= 0}
                     onClick={() => handleJumpChapter(-1)}
-                    className="inline-flex items-center gap-0.5 rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-white/75 transition hover:border-[#E8CA68] disabled:opacity-35"
+                    className="inline-flex min-h-[34px] items-center gap-0.5 rounded-full border border-paper-hairline px-3 py-1 font-mono text-[11px] text-paper-ink transition hover:border-paper-accent disabled:opacity-35"
                   >
-                    <ChevronLeft className="h-3 w-3" />
+                    <ChevronLeft className="h-3.5 w-3.5" />
                     <span>Prev Ch</span>
                   </button>
                   <button
                     type="button"
                     disabled={chapterIdx >= chapters.length - 1}
                     onClick={() => handleJumpChapter(1)}
-                    className="inline-flex items-center gap-0.5 rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-white/75 transition hover:border-[#E8CA68] disabled:opacity-35"
+                    className="inline-flex min-h-[34px] items-center gap-0.5 rounded-full border border-paper-hairline px-3 py-1 font-mono text-[11px] text-paper-ink transition hover:border-paper-accent disabled:opacity-35"
                   >
                     <span>Next Ch</span>
-                    <ChevronRight className="h-3 w-3" />
+                    <ChevronRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
@@ -959,14 +970,13 @@ export function AudiobookPlayerBar({
       </AnimatePresence>
 
       {/* Compact Story Audiobook Mini-Player Dock */}
-      <div className="overflow-hidden rounded-3xl border border-white/15 bg-[#0B0B0E]/95 text-[#F2EFE8] shadow-popover backdrop-blur-xl">
+      <div className="glass-surface overflow-hidden rounded-3xl border border-paper-hairline text-paper-ink shadow-popover">
         <div className="px-4 py-3">
-          {/* Top line: Chapter label + Sync to Page + Close */}
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <Headphones className="h-3 w-3 shrink-0 text-[#E8CA68]" />
-                <p className="truncate font-mono text-[10px] uppercase tracking-wider text-white/55">
+                <Headphones className="h-3.5 w-3.5 shrink-0 text-paper-accent" />
+                <p className="truncate font-mono text-[11px] uppercase tracking-wider tabular-nums text-paper-muted">
                   {activeChapter
                     ? `${activeChapter.title} · ${progressPct}%`
                     : 'Loading chapters...'}
@@ -976,31 +986,41 @@ export function AudiobookPlayerBar({
                     type="button"
                     onClick={handleSyncToPage}
                     title="Jump narration to what is visible on screen"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E8CA68]/30 bg-[#E8CA68]/10 px-2 py-0.5 font-mono text-[9px] text-[#E8CA68] transition hover:bg-[#E8CA68]/20"
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full border border-paper-accent/35 bg-paper-accentSoft px-2.5 py-0.5 font-mono text-[11px] text-paper-accent transition hover:opacity-90"
                   >
-                    <LocateFixed className="h-2.5 w-2.5" />
+                    <LocateFixed className="h-3 w-3" />
                     <span>My spot</span>
                   </button>
                 )}
               </div>
-              <p className="mt-1 line-clamp-2 font-serif text-xs leading-relaxed text-white/90">
-                {chapters.length === 0
-                  ? 'Preparing chapters for Studio narration...'
-                  : statusMessage || currentBlockText || 'Tap Listen or select any line in the book to start here.'}
-              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="line-clamp-2 font-serif text-xs leading-relaxed text-paper-ink">
+                  {chapters.length === 0
+                    ? 'Preparing chapters for narration...'
+                    : statusMessage || currentBlockText || 'Tap Listen or select any line in the book to start here.'}
+                </p>
+                {availableProviders.length === 0 && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="shrink-0 font-sans text-xs font-semibold text-paper-accent underline underline-offset-4"
+                  >
+                    Open Settings
+                  </button>
+                )}
+              </div>
             </div>
 
             <button
               type="button"
               onClick={onClose}
               aria-label="Close audiobook player"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/50 transition hover:bg-white/10 hover:text-white"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Interactive Chapter Position Scrubber (drag to any spot instantly) */}
           {blocks.length > 1 && (
             <div className="mt-2 flex items-center gap-2">
               <input
@@ -1015,18 +1035,17 @@ export function AudiobookPlayerBar({
             </div>
           )}
 
-          {/* Bottom row: Vibe Pill + Transport Controls + Mixer Toggle */}
           <div className="mt-2 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowMixer((v) => !v)}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[11px] text-white/85 transition hover:border-[#E8CA68]"
+              className="inline-flex min-h-[36px] min-w-0 items-center gap-1.5 rounded-full border border-paper-hairline bg-paper-surface/70 px-3 py-1 text-xs text-paper-ink transition hover:border-paper-accent"
             >
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${isPlaying && musicMode !== 'off' ? 'animate-pulse' : ''}`}
                 style={{ backgroundColor: musicMode === 'off' ? '#666' : moodMeta.accentHex }}
               />
-              <span className="truncate font-mono text-[10px]">
+              <span className="truncate font-mono text-[11px]">
                 {musicMode === 'off'
                   ? 'Music Off'
                   : musicMode === 'auto'
@@ -1040,8 +1059,8 @@ export function AudiobookPlayerBar({
                 type="button"
                 disabled={chapters.length === 0}
                 onClick={() => handleSkip(-1)}
-                aria-label="Previous sentence"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white disabled:opacity-35"
+                aria-label="Previous section"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-paper-ink transition hover:bg-paper-surface disabled:opacity-35"
               >
                 <SkipBack className="h-4 w-4" />
               </button>
@@ -1051,7 +1070,7 @@ export function AudiobookPlayerBar({
                 disabled={chapters.length === 0}
                 onClick={handleTogglePlay}
                 aria-label={isPlaying ? 'Pause story audio' : 'Play story audio'}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#E8CA68] px-4 text-xs font-semibold text-black shadow transition hover:opacity-90 disabled:opacity-40"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-paper-accent px-4 text-xs font-semibold text-paper-accentInk shadow transition hover:opacity-90 disabled:opacity-40"
               >
                 {chapters.length === 0 || (isPlaying && isBuffering) ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1067,8 +1086,8 @@ export function AudiobookPlayerBar({
                 type="button"
                 disabled={chapters.length === 0}
                 onClick={() => handleSkip(1)}
-                aria-label="Next sentence"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition hover:bg-white/10 hover:text-white disabled:opacity-35"
+                aria-label="Next section"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-paper-ink transition hover:bg-paper-surface disabled:opacity-35"
               >
                 <SkipForward className="h-4 w-4" />
               </button>
@@ -1078,13 +1097,13 @@ export function AudiobookPlayerBar({
               type="button"
               onClick={() => setShowMixer((v) => !v)}
               aria-label="Open soundtrack and voice mixer"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition ${
                 showMixer
-                  ? 'border-[#E8CA68] bg-[#E8CA68]/15 text-[#E8CA68]'
-                  : 'border-white/15 text-white/70 hover:text-white'
+                  ? 'border-paper-accent bg-paper-accentSoft text-paper-accent'
+                  : 'border-paper-hairline text-paper-muted hover:text-paper-ink'
               }`}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <SlidersHorizontal className="h-4 w-4" />
             </button>
           </div>
         </div>

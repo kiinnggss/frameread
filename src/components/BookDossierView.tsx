@@ -13,7 +13,6 @@ import {
   User,
 } from 'lucide-react';
 import {
-  handleSpotlightMove,
   handleTiltLeave,
   handleTiltMove,
   useScrollProgress,
@@ -23,7 +22,12 @@ import {
   indexBookStoryBibleUpTo,
   renderStoryEntityVisual,
 } from '../services/storyBibleService';
-import { getStoryBible, listStoryEntities } from '../storage/bookStore';
+import {
+  getStoryBible,
+  listHighlights,
+  listSavedWords,
+  listStoryEntities,
+} from '../storage/bookStore';
 import type {
   BookRecord,
   BookStoryBibleRecord,
@@ -39,6 +43,12 @@ interface BookDossierViewProps {
   promptApiKey: string;
   onStartReading: () => void;
   onBack: () => void;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function EntityMiniCard({
@@ -70,42 +80,41 @@ function EntityMiniCard({
     <button
       type="button"
       onClick={onClick}
-      onMouseMove={handleSpotlightMove}
-      className="fr-spotlight-card group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111115] text-left transition hover:border-white/25"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-paper-hairline bg-paper-surface/70 text-left transition hover:border-paper-accent"
     >
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#18181E]">
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-paper-surface">
         {imgUrl ? (
           <img
             src={imgUrl}
             alt={entity.canonicalName}
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
+            className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[radial-gradient(circle_at_35%_30%,rgba(232,202,104,0.16),transparent_65%)] px-3 text-center">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-3 text-center">
             {entity.imageStatus === 'generating' ? (
-              <Loader2 className="h-4 w-4 animate-spin text-[#E8CA68]" />
+              <Loader2 className="h-4 w-4 animate-spin text-paper-accent" />
             ) : entity.type === 'character' ? (
-              <User className="h-5 w-5 text-white/35" />
+              <User className="h-5 w-5 text-paper-muted" />
             ) : (
-              <MapPin className="h-5 w-5 text-white/35" />
+              <MapPin className="h-5 w-5 text-paper-muted" />
             )}
-            <span className="font-mono text-[9px] uppercase tracking-wider text-white/70">
-              {entity.imageStatus === 'generating' ? 'Rendering...' : 'Tap to visualize'}
+            <span className="font-mono text-[11px] text-paper-muted">
+              {entity.imageStatus === 'generating' ? 'Rendering...' : 'Tap for details'}
             </span>
           </div>
         )}
-        <span className="absolute left-2 top-2 rounded-full bg-black/80 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#E8CA68] backdrop-blur-sm">
+        <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white">
           {entity.type}
         </span>
       </div>
 
       <div className="flex flex-1 flex-col p-3">
-        <p className="truncate font-serif text-base font-medium text-white">
+        <p className="truncate font-serif text-base font-medium text-paper-ink">
           {entity.canonicalName}
         </p>
-        <p className="truncate text-[11px] text-white/70">{entity.role}</p>
+        <p className="truncate text-xs text-paper-muted">{entity.role}</p>
         {entity.type === 'character' && safe.currentOutfit && (
-          <p className="mt-2 line-clamp-2 flex items-start gap-1 text-[10px] leading-snug text-[#E8CA68]/85">
+          <p className="mt-2 line-clamp-2 flex items-start gap-1 text-[11px] leading-snug text-paper-accent">
             <Shirt className="mt-0.5 h-3 w-3 shrink-0" />
             <span>{safe.currentOutfit}</span>
           </p>
@@ -113,38 +122,6 @@ function EntityMiniCard({
       </div>
     </button>
   );
-}
-
-/**
- * Split book title into staggered light/bold Swiss-editorial lines matching
- * the Dribbble BookVerse/MOVIWA detail screen aesthetic.
- */
-function buildTitleLines(title: string): Array<{ text: string; bold: boolean; align: 'left' | 'center' | 'right' }> {
-  const words = title.toUpperCase().split(/\s+/).filter(Boolean);
-  if (words.length <= 2) {
-    return [
-      { text: words[0] ?? 'UNTITLED', bold: false, align: 'left' },
-      ...(words[1] ? [{ text: words[1], bold: true, align: 'center' as const }] : []),
-    ];
-  }
-  const lines: Array<{ text: string; bold: boolean; align: 'left' | 'center' | 'right' }> = [];
-  const aligns: Array<'left' | 'center' | 'right'> = ['left', 'center', 'left', 'center'];
-  let i = 0;
-  let lineIdx = 0;
-  while (i < words.length && lineIdx < 4) {
-    const take = lineIdx === 0 ? 1 : lineIdx === 1 ? Math.min(2, words.length - i) : Math.min(2, words.length - i);
-    lines.push({
-      text: words.slice(i, i + take).join(' '),
-      bold: lineIdx % 2 === 1,
-      align: aligns[lineIdx % aligns.length],
-    });
-    i += take;
-    lineIdx += 1;
-  }
-  if (i < words.length && lines.length > 0) {
-    lines[lines.length - 1].text = `${lines[lines.length - 1].text} ${words.slice(i).join(' ')}`;
-  }
-  return lines;
 }
 
 export function BookDossierView({
@@ -158,12 +135,12 @@ export function BookDossierView({
   const [tab, setTab] = useState<'about' | 'world'>('about');
   const [bible, setBible] = useState<BookStoryBibleRecord | null>(null);
   const [entities, setEntities] = useState<StoryEntityRecord[]>([]);
+  const [noteCounts, setNoteCounts] = useState({ highlights: 0, words: 0 });
   const [indexing, setIndexing] = useState(false);
   const [entityFilter, setEntityFilter] = useState<'all' | 'character' | 'location'>('all');
   const [selectedEntity, setSelectedEntity] = useState<StoryEntityRecord | null>(null);
   const { scrolled, progress, showBackToTop } = useScrollProgress(24);
 
-  // Estimate current chapter index from progress for spoiler-safe viewing
   const estimatedChapter = useMemo(() => {
     if (!bible || bible.totalChapters <= 1) return 0;
     return Math.min(
@@ -172,16 +149,29 @@ export function BookDossierView({
     );
   }, [bible, book.percentage]);
 
-  const titleLines = useMemo(() => buildTitleLines(book.title), [book.title]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedEntity) {
+        setSelectedEntity(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEntity]);
 
   const loadAndIndex = useCallback(
     async (expandAhead = false) => {
       setIndexing(true);
       try {
-        const existingBible = await getStoryBible(book.id);
-        const existingEntities = await listStoryEntities(book.id);
+        const [existingBible, existingEntities, hls, words] = await Promise.all([
+          getStoryBible(book.id),
+          listStoryEntities(book.id),
+          listHighlights(book.id),
+          listSavedWords(book.id),
+        ]);
         if (existingBible) setBible(existingBible);
         if (existingEntities.length > 0) setEntities(existingEntities);
+        setNoteCounts({ highlights: hls.length, words: words.length });
 
         const targetCh = expandAhead
           ? (existingBible?.indexedChapters.length ?? 0) + 1
@@ -239,54 +229,55 @@ export function BookDossierView({
   const locCount = entities.filter((e) => e.type === 'location').length;
 
   return (
-    <div className="relative min-h-[100dvh] overflow-x-hidden bg-[#060608] text-white">
-      {/* Volumetric directional light shaft */}
-      <div
-        aria-hidden="true"
-        className="fr-light-shaft pointer-events-none fixed inset-0 z-0"
-      />
-
-      {/* Shrinking Frosted-Glass Sticky Nav + Hairline Scroll Progress */}
+    <div className="relative min-h-[100dvh] overflow-x-hidden bg-paper-bg text-paper-ink">
       <header
-        className={`sticky top-0 z-20 pt-safe transition-all duration-300 ${
+        className={`sticky top-0 z-20 pt-safe transition-all duration-200 ${
           scrolled
-            ? 'border-b border-white/10 bg-[#060608]/85 backdrop-blur-xl'
-            : 'border-b border-transparent bg-[#060608]/45 backdrop-blur-md'
+            ? 'glass-surface border-b border-paper-hairline'
+            : 'border-b border-transparent bg-paper-bg/80 backdrop-blur-md'
         }`}
       >
         <div
-          className={`mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 transition-all duration-300 sm:px-6 ${
+          className={`mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 transition-all duration-200 sm:px-6 ${
             scrolled ? 'py-2.5' : 'py-4'
           }`}
         >
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-[#F3EEE3] transition hover:text-white"
+            className="inline-flex min-h-[40px] items-center gap-2 text-xs font-semibold tracking-[0.16em] text-paper-ink transition hover:text-paper-accent"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>FRAMEREAD</span>
+            <span>Library</span>
           </button>
 
-          <nav className="flex items-center gap-4 text-xs sm:gap-6">
+          <nav className="flex items-center gap-3 text-xs sm:gap-5">
             <button
               type="button"
               onClick={() => setTab('about')}
-              className={`transition ${tab === 'about' ? 'font-semibold text-[#F3EEE3]' : 'text-white/70 hover:text-white'}`}
+              className={`min-h-[36px] px-1 transition ${
+                tab === 'about'
+                  ? 'font-semibold text-paper-ink underline decoration-paper-accent underline-offset-4'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
             >
               About
             </button>
             <button
               type="button"
               onClick={() => setTab('world')}
-              className={`transition ${tab === 'world' ? 'font-semibold text-[#F3EEE3]' : 'text-white/70 hover:text-white'}`}
+              className={`min-h-[36px] px-1 transition ${
+                tab === 'world'
+                  ? 'font-semibold text-paper-ink underline decoration-paper-accent underline-offset-4'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
             >
               Cast &amp; World
             </button>
             <button
               type="button"
               onClick={onStartReading}
-              className="rounded-full border border-white/20 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-[#F3EEE3] transition hover:border-white/45 hover:bg-white/[0.12]"
+              className="min-h-[36px] rounded-full bg-paper-accent px-4 py-1.5 text-xs font-semibold text-paper-accentInk transition hover:opacity-90"
             >
               Read
             </button>
@@ -294,7 +285,7 @@ export function BookDossierView({
         </div>
         <div
           aria-hidden="true"
-          className="h-[1.5px] origin-left bg-[#E8CA68]/80 transition-opacity duration-200"
+          className="h-[1.5px] origin-left bg-paper-accent/80 transition-opacity duration-200"
           style={{
             transform: `scaleX(${progress})`,
             opacity: scrolled ? 1 : 0,
@@ -302,47 +293,17 @@ export function BookDossierView({
         />
       </header>
 
-      <main className="relative z-10 mx-auto max-w-3xl px-5 pb-20 pt-4 sm:px-6">
+      <main className="relative z-10 mx-auto max-w-3xl px-5 pb-20 pt-6 sm:px-6">
         {tab === 'about' ? (
           <div className="space-y-8">
-            {/* Staggered Swiss-Editorial Typography Title Block */}
-            <section className="relative pt-2">
-              <div className="flex items-start justify-between gap-4">
-                <span className="font-mono text-[10px] text-white/70">
-                  ({book.format.toUpperCase()} · {book.percentage}%)
-                </span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/80">
-                  {book.author.split(/\s+/).slice(-1)[0] || 'EDITION'}
-                </span>
-              </div>
-
-              <div className="mt-4 space-y-1">
-                {titleLines.map((line, idx) => (
-                  <p
-                    key={`${line.text}-${idx}`}
-                    className={`font-sans text-[34px] leading-[1.06] tracking-tight sm:text-[52px] ${
-                      line.bold ? 'font-bold text-white' : 'font-light text-white/92'
-                    } ${line.align === 'center' ? 'pl-8 sm:pl-16' : ''}`}
-                  >
-                    {line.text}
-                  </p>
-                ))}
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-white/70">
-                <span>({book.author})</span>
-                {bible && <span>({bible.world.eraAndTimeline})</span>}
-              </div>
-            </section>
-
-            {/* Floating Book Cover with 3D Tilt Glare + Side Editorial Info */}
-            <section className="grid grid-cols-[152px_1fr] items-start gap-5 sm:grid-cols-[210px_1fr] sm:gap-8">
+            <section className="grid grid-cols-1 items-start gap-6 sm:grid-cols-[200px_1fr] sm:gap-8">
               <button
                 type="button"
                 onClick={onStartReading}
-                onMouseMove={(e) => handleTiltMove(e, 6)}
+                onMouseMove={(e) => handleTiltMove(e, 5)}
                 onMouseLeave={handleTiltLeave}
-                className="fr-tilt-card group relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/15 bg-[#15151A] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.8)]"
+                aria-label={`Read ${book.title}`}
+                className="fr-tilt-card group relative mx-auto aspect-[2/3] w-[170px] overflow-hidden rounded-2xl border border-paper-hairline bg-paper-surface shadow-book sm:mx-0 sm:w-full"
               >
                 {book.coverDataUrl ? (
                   <img
@@ -353,100 +314,109 @@ export function BookDossierView({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#23232C] to-[#0D0D11] p-4 text-left">
-                    <span className="font-mono text-[9px] uppercase tracking-widest text-[#E8CA68]">
+                  <div className="flex h-full w-full flex-col justify-between bg-gradient-to-b from-[#2B241E] to-[#14110E] p-4 text-left text-[#F6EFE2]">
+                    <span className="font-mono text-[11px] uppercase tracking-widest text-[#E8CA68]">
                       {book.format}
                     </span>
                     <div>
-                      <p className="line-clamp-3 font-serif text-base font-medium text-white">
+                      <p className="line-clamp-3 font-serif text-base font-medium">
                         {book.title}
                       </p>
-                      <p className="mt-1 text-[11px] text-white/70">{book.author}</p>
+                      <p className="mt-1 text-xs opacity-75">{book.author}</p>
                     </div>
                   </div>
                 )}
               </button>
 
-              <div className="flex flex-col justify-between space-y-5 pt-1">
+              <div className="flex flex-col justify-between space-y-5">
                 <div className="space-y-3">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
-                    {bible ? bible.world.genre : 'STORY BIBLE INDEXING'}
-                  </p>
+                  <h1 className="font-serif text-[clamp(1.6rem,3.6vw,2.4rem)] font-medium leading-[1.15] tracking-tight text-paper-ink">
+                    {book.title}
+                  </h1>
+                  <p className="font-serif text-base italic text-paper-muted">{book.author}</p>
+
+                  {/* Practical reader metadata */}
+                  <div className="flex flex-wrap gap-x-4 gap-y-1.5 font-mono text-xs tabular-nums text-paper-muted">
+                    <span>{book.format.toUpperCase()}</span>
+                    <span>{formatFileSize(book.fileSize)}</span>
+                    <span>{book.percentage}% read</span>
+                    {bible && bible.totalChapters > 0 && (
+                      <span>{bible.totalChapters} {bible.totalChapters === 1 ? 'section' : 'sections'}</span>
+                    )}
+                    {noteCounts.highlights + noteCounts.words > 0 && (
+                      <span>
+                        {noteCounts.highlights} notes · {noteCounts.words} words
+                      </span>
+                    )}
+                  </div>
 
                   {bible ? (
-                    <p className="max-w-[65ch] text-xs leading-relaxed text-white/80 sm:text-sm">
-                      {bible.world.toneAndLighting}. Wardrobe rules locked to {bible.world.eraAndTimeline}.
+                    <p className="max-w-[62ch] text-sm leading-relaxed text-paper-ink/90">
+                      {bible.world.genre} · {bible.world.eraAndTimeline}. {bible.world.toneAndLighting}.
                     </p>
                   ) : (
-                    <p className="max-w-[65ch] text-xs leading-relaxed text-white/75">
-                      Reading opening chapters to map characters, period clothes, and locations automatically.
+                    <p className="max-w-[62ch] text-sm leading-relaxed text-paper-muted">
+                      Scanning opening chapters to map characters and places automatically.
                     </p>
                   )}
 
-                  {/* Quick Story Bible metrics */}
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => setTab('world')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 font-mono text-[10px] text-[#E8CA68] transition hover:border-[#E8CA68]"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-paper-hairline bg-paper-surface px-3.5 py-1 font-mono text-xs text-paper-accent transition hover:border-paper-accent"
                     >
                       {indexing ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Sparkles className="h-3 w-3" />
+                        <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      <span>
+                      <span className="tabular-nums">
                         {charCount} Cast · {locCount} Places
                       </span>
                     </button>
                   </div>
                 </div>
 
-                {/* Primary CTA */}
-                <div className="space-y-2.5">
+                <div>
                   <button
                     type="button"
                     onClick={onStartReading}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E8CA68] px-5 py-3 text-xs font-semibold uppercase tracking-widest text-[#08080A] shadow-[0_10px_28px_-8px_rgba(232,202,104,0.45)] transition hover:bg-[#F2D982] active:scale-[0.98] sm:w-auto sm:px-7"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-paper-accent px-6 py-3 text-xs font-semibold uppercase tracking-wider text-paper-accentInk shadow-editorial transition hover:opacity-92 active:scale-[0.98] sm:w-auto sm:px-7"
                   >
                     <BookOpen className="h-4 w-4" />
-                    <span>{book.percentage > 0 ? 'Resume Reading' : 'Open Edition'}</span>
+                    <span>{book.percentage > 0 ? 'Resume Reading' : 'Start Reading'}</span>
                   </button>
-
-                  <p className="max-w-[65ch] font-mono text-[10px] text-white/70">
-                    Tap any dotted character or place name inside the book for instant X-Ray art &amp; clothes.
-                  </p>
                 </div>
               </div>
             </section>
 
-            {/* Bottom editorial footer accent matching the Dribbble screen */}
             {entities.length > 0 && (
-              <section className="border-t border-white/10 pt-6">
+              <section className="border-t border-paper-hairline pt-6">
                 <div className="mb-3 flex items-center justify-between">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/70">
+                  <span className="font-mono text-xs uppercase tracking-wider text-paper-muted">
                     Discovered Cast &amp; Places
                   </span>
                   <button
                     type="button"
                     onClick={() => setTab('world')}
-                    className="font-mono text-[10px] uppercase tracking-wider text-[#E8CA68] hover:underline"
+                    className="font-mono text-xs text-paper-accent hover:underline"
                   >
-                    View all →
+                    View all
                   </button>
                 </div>
-                <div className="flex gap-2 overflow-x-auto pb-1">
+                <div className="flex flex-wrap gap-2">
                   {entities.slice(0, 8).map((ent) => (
                     <button
                       key={ent.id}
                       type="button"
                       onClick={() => setSelectedEntity(ent)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-xs text-white/90 transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-paper-hairline bg-paper-surface/70 px-3.5 py-1.5 text-xs text-paper-ink transition hover:border-paper-accent hover:text-paper-accent"
                     >
                       {ent.type === 'character' ? (
-                        <User className="h-3 w-3 text-[#E8CA68]" />
+                        <User className="h-3.5 w-3.5 text-paper-accent" />
                       ) : (
-                        <MapPin className="h-3 w-3 text-[#E8CA68]" />
+                        <MapPin className="h-3.5 w-3.5 text-paper-accent" />
                       )}
                       <span>{ent.canonicalName}</span>
                     </button>
@@ -456,17 +426,15 @@ export function BookDossierView({
             )}
           </div>
         ) : (
-          /* CAST & WORLD BIBLE TAB */
           <div className="space-y-6">
-            {/* World Bible Lock Card */}
             {bible && (
-              <section className="rounded-3xl border border-white/12 bg-white/[0.04] p-5">
+              <section className="rounded-2xl border border-paper-hairline bg-paper-surface/60 p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#E8CA68]">
-                      Locked World Bible
+                    <span className="font-mono text-xs uppercase tracking-wider text-paper-accent">
+                      Story World
                     </span>
-                    <h2 className="mt-1 font-serif text-2xl font-medium text-white">
+                    <h2 className="mt-1 font-serif text-2xl font-medium text-paper-ink">
                       {bible.world.genre}
                     </h2>
                   </div>
@@ -474,62 +442,67 @@ export function BookDossierView({
                     type="button"
                     disabled={indexing}
                     onClick={() => void loadAndIndex(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 font-mono text-[10px] text-white/80 transition hover:border-[#E8CA68] hover:text-[#E8CA68] disabled:opacity-40"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-paper-hairline bg-paper-bg px-3.5 py-1.5 font-mono text-xs text-paper-ink transition hover:border-paper-accent hover:text-paper-accent disabled:opacity-45"
                   >
-                    <RefreshCw className={`h-3 w-3 ${indexing ? 'animate-spin text-[#E8CA68]' : ''}`} />
-                    <span>
+                    <RefreshCw className={`h-3.5 w-3.5 ${indexing ? 'animate-spin text-paper-accent' : ''}`} />
+                    <span className="tabular-nums">
                       {indexing
-                        ? 'Indexing...'
-                        : `Scan Ahead (${bible.indexedChapters.length}/${bible.totalChapters} ch)`}
+                        ? 'Scanning...'
+                        : `Scan Ahead (${bible.indexedChapters.length}/${bible.totalChapters})`}
                     </span>
                   </button>
                 </div>
 
                 <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
-                  <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#E8CA68]">
-                      <Clock className="h-3 w-3" />
+                  <div className="rounded-xl border border-paper-hairline bg-paper-bg/75 p-3.5">
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-paper-accent">
+                      <Clock className="h-3.5 w-3.5" />
                       <span>Era &amp; Timeline</span>
                     </div>
-                    <p className="mt-1.5 max-w-[65ch] leading-relaxed text-white/85">{bible.world.eraAndTimeline}</p>
+                    <p className="mt-1.5 max-w-[62ch] leading-relaxed text-paper-ink">
+                      {bible.world.eraAndTimeline}
+                    </p>
                   </div>
 
-                  <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#E8CA68]">
-                      <Shirt className="h-3 w-3" />
-                      <span>Wardrobe Rules</span>
+                  <div className="rounded-xl border border-paper-hairline bg-paper-bg/75 p-3.5">
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-paper-accent">
+                      <Shirt className="h-3.5 w-3.5" />
+                      <span>Wardrobe &amp; Style</span>
                     </div>
-                    <p className="mt-1.5 max-w-[65ch] leading-relaxed text-white/85">{bible.world.wardrobeRules}</p>
+                    <p className="mt-1.5 max-w-[62ch] leading-relaxed text-paper-ink">
+                      {bible.world.wardrobeRules}
+                    </p>
                   </div>
                 </div>
               </section>
             )}
 
-            {/* Filter tabs */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex gap-1.5">
-                {(['all', 'character', 'location'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setEntityFilter(f)}
-                    className={`rounded-full px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-wider transition ${
-                      entityFilter === f
-                        ? 'bg-white font-semibold text-black'
-                        : 'border border-white/15 text-white/70 hover:text-white'
-                    }`}
-                  >
-                    {f === 'all' ? `All (${entities.length})` : f === 'character' ? `Cast (${charCount})` : `Places (${locCount})`}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-2">
+              {(['all', 'character', 'location'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setEntityFilter(f)}
+                  className={`min-h-[36px] rounded-full px-4 py-1.5 font-mono text-xs uppercase tracking-wider transition ${
+                    entityFilter === f
+                      ? 'bg-paper-accent font-semibold text-paper-accentInk'
+                      : 'border border-paper-hairline bg-paper-surface/60 text-paper-muted hover:text-paper-ink'
+                  }`}
+                >
+                  {f === 'all'
+                    ? `All (${entities.length})`
+                    : f === 'character'
+                      ? `Cast (${charCount})`
+                      : `Places (${locCount})`}
+                </button>
+              ))}
             </div>
 
             {filteredEntities.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center">
-                <p className="font-serif text-lg text-white">Indexing story world...</p>
-                <p className="mx-auto mt-1 max-w-[65ch] text-xs leading-relaxed text-white/70">
-                  Characters, clothes, and locations appear automatically as chapters are scanned.
+              <div className="rounded-2xl border border-dashed border-paper-hairline p-8 text-center">
+                <p className="font-serif text-lg text-paper-ink">Scanning story world...</p>
+                <p className="mx-auto mt-1 max-w-[60ch] text-xs leading-relaxed text-paper-muted">
+                  Characters and locations appear automatically as chapters are scanned.
                 </p>
               </div>
             ) : (
@@ -548,17 +521,16 @@ export function BookDossierView({
         )}
       </main>
 
-      {/* Floating Back-to-Top button */}
       <AnimatePresence>
         {showBackToTop && (
           <motion.button
             type="button"
-            initial={{ opacity: 0, y: 16 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
+            exit={{ opacity: 0, y: 10 }}
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="Back to top"
-            className="fixed bottom-5 right-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#0B0B0E]/90 text-[#F3EEE3] shadow-popover backdrop-blur-md transition hover:border-[#E8CA68] hover:text-[#E8CA68]"
+            className="glass-surface fixed bottom-5 right-5 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border border-paper-hairline text-paper-ink shadow-popover transition hover:border-paper-accent hover:text-paper-accent"
           >
             <ArrowUp className="h-4 w-4" />
           </motion.button>

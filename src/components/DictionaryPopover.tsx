@@ -1,13 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bookmark, BookmarkCheck, Headphones, Loader2, ScanEye, Volume2, X } from 'lucide-react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  Check,
+  Copy,
+  Headphones,
+  Highlighter,
+  Loader2,
+  ScanEye,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { lookupWordInContext } from '../services/dictionaryService';
-import type { DictionaryEntry, SelectionContext } from '../types';
+import type { DictionaryEntry, SelectionContext, StoryEntityRecord } from '../types';
 
 interface DictionaryPopoverProps {
   selection: SelectionContext;
+  matchedEntity?: StoryEntityRecord | null;
   isWordSaved: (word: string) => boolean;
   onSaveWord: (entry: DictionaryEntry, sentence: string) => Promise<void>;
+  onHighlightWord?: () => void;
+  onOpenMatchedEntity?: (entity: StoryEntityRecord) => void;
   onCheckBookEntity?: (word: string) => void;
   onListenFromHere?: (sentence: string) => void;
   onClose: () => void;
@@ -15,8 +29,11 @@ interface DictionaryPopoverProps {
 
 export function DictionaryPopover({
   selection,
+  matchedEntity,
   isWordSaved,
   onSaveWord,
+  onHighlightWord,
+  onOpenMatchedEntity,
   onCheckBookEntity,
   onListenFromHere,
   onClose,
@@ -26,6 +43,7 @@ export function DictionaryPopover({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{
     left: number;
@@ -65,8 +83,6 @@ export function DictionaryPopover({
     };
   }, [selection.text, selection.sentence]);
 
-  // Dock cleanly at the bottom on mobile/touch so it never fights Android's native toolbar;
-  // on desktop anchor above the word (auto-flipping below near the top edge).
   useLayoutEffect(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -77,8 +93,8 @@ export function DictionaryPopover({
     }
 
     const margin = 12;
-    const cardWidth = Math.min(352, vw - margin * 2);
-    const measuredHeight = cardRef.current?.offsetHeight || 236;
+    const cardWidth = Math.min(368, vw - margin * 2);
+    const measuredHeight = cardRef.current?.offsetHeight || 256;
 
     const anchorCenterX = selection.rect.left + selection.rect.width / 2;
     const clampedLeft = Math.max(margin, Math.min(vw - cardWidth - margin, anchorCenterX - cardWidth / 2));
@@ -92,7 +108,7 @@ export function DictionaryPopover({
     const clampedTop = Math.max(margin, Math.min(vh - measuredHeight - margin, rawTop));
 
     setCoords({ left: clampedLeft, top: clampedTop, flipped: shouldFlipBelow, caretX, dockBottom: false });
-  }, [selection.rect, entry, loading, error]);
+  }, [selection.rect, entry, loading, error, matchedEntity]);
 
   const saved = entry ? justSaved || isWordSaved(entry.word) : false;
 
@@ -107,6 +123,14 @@ export function DictionaryPopover({
     }
   };
 
+  const handleCopy = () => {
+    if (!navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(selection.text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }).catch(() => {});
+  };
+
   const playAudio = () => {
     if (!entry?.audioUrl) return;
     const audio = new Audio(entry.audioUrl);
@@ -116,10 +140,12 @@ export function DictionaryPopover({
   return (
     <motion.div
       ref={cardRef}
-      initial={{ opacity: 0, y: coords.dockBottom ? 24 : coords.flipped ? -8 : 8, scale: coords.dockBottom ? 1 : 0.97 }}
+      role="dialog"
+      aria-label="Word definition"
+      initial={{ opacity: 0, y: coords.dockBottom ? 20 : coords.flipped ? -8 : 8, scale: coords.dockBottom ? 1 : 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: coords.dockBottom ? 20 : coords.flipped ? -6 : 6, scale: coords.dockBottom ? 1 : 0.97 }}
-      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      exit={{ opacity: 0, y: coords.dockBottom ? 16 : coords.flipped ? -6 : 6, scale: coords.dockBottom ? 1 : 0.96 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
       style={
         coords.dockBottom
           ? {
@@ -136,14 +162,13 @@ export function DictionaryPopover({
               position: 'fixed',
               left: `${coords.left}px`,
               top: `${coords.top}px`,
-              width: `min(352px, calc(100vw - 24px))`,
+              width: `min(368px, calc(100vw - 24px))`,
               zIndex: 55,
             }
       }
-      className="glass-surface rounded-2xl border border-paper-hairline shadow-popover text-paper-ink pb-safe"
+      className="glass-surface rounded-2xl border border-paper-hairline text-paper-ink shadow-popover pb-safe"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Pointer caret (desktop anchored mode only) */}
       {!coords.dockBottom && (
         <div
           style={{ left: `${coords.caretX - 6}px` }}
@@ -154,7 +179,6 @@ export function DictionaryPopover({
       )}
 
       <div className="p-4">
-        {/* Header */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -166,7 +190,7 @@ export function DictionaryPopover({
                   type="button"
                   onClick={playAudio}
                   aria-label="Listen to pronunciation"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-paper-hairline text-paper-muted transition hover:border-paper-accent hover:text-paper-accent"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-paper-hairline text-paper-muted transition hover:border-paper-accent hover:text-paper-accent"
                 >
                   <Volume2 className="h-3.5 w-3.5" />
                 </button>
@@ -174,10 +198,10 @@ export function DictionaryPopover({
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-2">
               {entry?.phonetic && (
-                <span className="font-mono text-[11px] text-paper-muted">{entry.phonetic}</span>
+                <span className="font-mono text-xs text-paper-muted">{entry.phonetic}</span>
               )}
               {entry?.inferredPos && (
-                <span className="inline-flex items-center rounded-full bg-paper-accentSoft px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-paper-accent">
+                <span className="inline-flex items-center rounded-full bg-paper-accentSoft px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider text-paper-accent">
                   {entry.inferredPos} · in context
                 </span>
               )}
@@ -188,18 +212,35 @@ export function DictionaryPopover({
             type="button"
             onClick={onClose}
             aria-label="Close definition"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-paper-muted transition hover:bg-paper-surface hover:text-paper-ink"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Non-intrusive Story Bible match banner when word matches a character or place */}
+        {matchedEntity && onOpenMatchedEntity && (
+          <button
+            type="button"
+            onClick={() => onOpenMatchedEntity(matchedEntity)}
+            className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-paper-accent/35 bg-paper-accentSoft/60 px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              <ScanEye className="h-3.5 w-3.5 shrink-0 text-paper-accent" />
+              <span className="truncate">
+                View {matchedEntity.type === 'character' ? 'Character' : 'Place'}: {matchedEntity.canonicalName}
+              </span>
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-paper-accent">Open</span>
+          </button>
+        )}
 
         {/* Body */}
         <div className="mt-3 max-h-52 overflow-y-auto pr-1">
           {loading && (
             <div className="flex items-center gap-2 py-5 text-xs text-paper-muted">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-paper-accent" />
-              <span>Ranking definitions in sentence context...</span>
+              <span>Looking up definition in context...</span>
             </div>
           )}
 
@@ -219,11 +260,11 @@ export function DictionaryPopover({
                   }`}
                 >
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] uppercase tracking-widest text-paper-muted">
+                    <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
                       {sense.partOfSpeech}
                     </span>
                     {sense.inContextMatch && idx === 0 && (
-                      <span className="font-mono text-[9px] uppercase tracking-wider text-paper-accent">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-paper-accent">
                         Best match
                       </span>
                     )}
@@ -240,37 +281,54 @@ export function DictionaryPopover({
           )}
         </div>
 
-        {/* Footer: Listen from here + Check Book Entity + Save Word */}
+        {/* Footer actions */}
         <div className="mt-3 space-y-2 border-t border-paper-hairline pt-2.5">
-          {(onListenFromHere || onCheckBookEntity) && (
-            <div className="flex flex-wrap gap-1.5">
-              {onListenFromHere && (
-                <button
-                  type="button"
-                  onClick={() => onListenFromHere(selection.sentence || selection.text)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
-                >
-                  <Headphones className="h-3.5 w-3.5 text-paper-accent" />
-                  <span>Listen from here</span>
-                </button>
-              )}
-              {onCheckBookEntity && (
-                <button
-                  type="button"
-                  onClick={() => onCheckBookEntity(selection.text)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-accent/30 bg-paper-accentSoft/40 px-3 py-1.5 text-xs font-medium text-paper-accent transition hover:bg-paper-accentSoft"
-                >
-                  <ScanEye className="h-3.5 w-3.5" />
-                  <span>
-                    Check book
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {onHighlightWord && (
+              <button
+                type="button"
+                onClick={onHighlightWord}
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+              >
+                <Highlighter className="h-3.5 w-3.5 text-paper-accent" />
+                <span>Highlight</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-paper-accent" /> : <Copy className="h-3.5 w-3.5 text-paper-muted" />}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+
+            {onListenFromHere && (
+              <button
+                type="button"
+                onClick={() => onListenFromHere(selection.sentence || selection.text)}
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 px-3 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+              >
+                <Headphones className="h-3.5 w-3.5 text-paper-accent" />
+                <span>Listen</span>
+              </button>
+            )}
+
+            {!matchedEntity && onCheckBookEntity && (
+              <button
+                type="button"
+                onClick={() => onCheckBookEntity(selection.text)}
+                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-paper-accent/30 bg-paper-accentSoft/40 px-3 py-1.5 text-xs font-medium text-paper-accent transition hover:bg-paper-accentSoft"
+              >
+                <ScanEye className="h-3.5 w-3.5" />
+                <span>Check book</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate font-mono text-[9px] text-paper-muted">
+            <span className="truncate font-mono text-[10px] text-paper-muted">
               {entry?.attribution ?? 'FreeDictionaryAPI · Wiktionary'}
             </span>
 
@@ -279,10 +337,10 @@ export function DictionaryPopover({
                 type="button"
                 onClick={() => void handleSave()}
                 disabled={saving || saved}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition ${
                   saved
                     ? 'border border-paper-hairline bg-paper-surface text-paper-muted'
-                    : 'bg-paper-accent text-white hover:opacity-90'
+                    : 'bg-paper-accent text-paper-accentInk hover:opacity-90'
                 }`}
               >
                 {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-paper-accent" /> : <Bookmark className="h-3.5 w-3.5" />}

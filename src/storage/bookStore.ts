@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { DB_NAME, DB_VERSION, upgradeFrameReadDb } from './dbSchema';
 import type {
   AppSettings,
   AudiobookPreferences,
@@ -14,8 +15,7 @@ import type {
   StoryEntityRecord,
 } from '../types';
 
-export const DB_NAME = 'frameread-db';
-export const DB_VERSION = 2;
+export { DB_NAME, DB_VERSION } from './dbSchema';
 
 interface StoredSettingsRecord extends AppSettings {
   id: 'app-settings';
@@ -101,9 +101,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     fontSize: 19,
     lineHeight: 1.72,
     columnWidth: 68,
+    readingFlow: 'paginated',
   },
   pdfDarkInvert: true,
-  xrayEnabled: true,
+  xrayEnabled: false,
   pollinationsApiKey: '',
   promptProvider: 'gemini',
   promptApiKey: '',
@@ -117,45 +118,7 @@ export function getDb(): Promise<IDBPDatabase<FrameReadDB>> {
   if (!dbPromise) {
     dbPromise = openDB<FrameReadDB>(DB_NAME, DB_VERSION, {
       upgrade(db) {
-        if (!db.objectStoreNames.contains('books')) {
-          const books = db.createObjectStore('books', { keyPath: 'id' });
-          books.createIndex('by-signature', 'signature', { unique: false });
-          books.createIndex('by-lastOpenedAt', 'lastOpenedAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('bookFiles')) {
-          db.createObjectStore('bookFiles', { keyPath: 'bookId' });
-        }
-        if (!db.objectStoreNames.contains('highlights')) {
-          const highlights = db.createObjectStore('highlights', { keyPath: 'id' });
-          highlights.createIndex('by-bookId', 'bookId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('savedWords')) {
-          const words = db.createObjectStore('savedWords', { keyPath: 'id' });
-          words.createIndex('by-bookId', 'bookId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('pinnedScenes')) {
-          const scenes = db.createObjectStore('pinnedScenes', { keyPath: 'id' });
-          scenes.createIndex('by-bookId', 'bookId', { unique: false });
-        }
-        if (!db.objectStoreNames.contains('dictionaryCache')) {
-          db.createObjectStore('dictionaryCache', { keyPath: 'lookupWord' });
-        }
-        if (!db.objectStoreNames.contains('handles')) {
-          db.createObjectStore('handles', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('sharedInbox')) {
-          db.createObjectStore('sharedInbox', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('storyBibles')) {
-          db.createObjectStore('storyBibles', { keyPath: 'bookId' });
-        }
-        if (!db.objectStoreNames.contains('storyEntities')) {
-          const entities = db.createObjectStore('storyEntities', { keyPath: 'id' });
-          entities.createIndex('by-bookId', 'bookId', { unique: false });
-        }
+        upgradeFrameReadDb(db as unknown as Parameters<typeof upgradeFrameReadDb>[0]);
       },
     });
   }
@@ -281,6 +244,18 @@ export async function listHighlights(bookId: string): Promise<HighlightRecord[]>
 export async function saveHighlight(highlight: HighlightRecord): Promise<void> {
   const db = await getDb();
   await db.put('highlights', highlight);
+}
+
+export async function updateHighlightNote(id: string, note: string | undefined): Promise<HighlightRecord | null> {
+  const db = await getDb();
+  const existing = await db.get('highlights', id);
+  if (!existing) return null;
+  const updated: HighlightRecord = {
+    ...existing,
+    note: note?.trim() ? note.trim() : undefined,
+  };
+  await db.put('highlights', updated);
+  return updated;
 }
 
 export async function deleteHighlight(id: string): Promise<void> {

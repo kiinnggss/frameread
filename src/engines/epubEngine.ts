@@ -124,8 +124,8 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
     const link = doc.createElement('link');
     link.id = 'frameread-fonts';
     link.rel = 'stylesheet';
-    link.href =
-      'https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap';
+    const base = typeof window !== 'undefined' ? `${window.location.origin}${import.meta.env.BASE_URL}` : '/';
+    link.href = `${base}fonts.css`;
     doc.head.appendChild(link);
   }
 
@@ -137,6 +137,7 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
   }
   if (!styleEl) return;
 
+  const isPaginated = typography.readingFlow === 'paginated';
   styleEl.textContent = `
     html, body {
       background: ${palette.bg} !important;
@@ -153,8 +154,8 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
       max-width: ${typography.columnWidth}ch !important;
       margin-left: auto !important;
       margin-right: auto !important;
-      padding-top: 28px !important;
-      padding-bottom: 64px !important;
+      padding-top: ${isPaginated ? '20px' : '64px'} !important;
+      padding-bottom: ${isPaginated ? '20px' : '72px'} !important;
       padding-left: 20px !important;
       padding-right: 20px !important;
       box-sizing: border-box !important;
@@ -418,6 +419,12 @@ export function useEpubEngine({
     }
   }, [highlights, isReady, syncHighlights]);
 
+  const readingFlow = typography.readingFlow ?? 'paginated';
+  const lastCfiRef = useRef<string | null>(initialCfi);
+  useEffect(() => {
+    lastCfiRef.current = initialCfi;
+  }, [blob, initialCfi]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !blob) return;
@@ -439,12 +446,13 @@ export function useEpubEngine({
         const book = ePub(arrayBuffer);
         bookRef.current = book;
 
-        // Continuous vertical scroll flow instead of paginated tap-to-turn
+        const isPaginatedFlow = readingFlow === 'paginated';
         const rendition = book.renderTo(container, {
           width: '100%',
           height: '100%',
-          flow: 'scrolled',
-          manager: 'continuous',
+          flow: isPaginatedFlow ? 'paginated' : 'scrolled',
+          manager: isPaginatedFlow ? 'default' : 'continuous',
+          spread: isPaginatedFlow ? 'none' : undefined,
           allowScriptedContent: false,
         });
         renditionRef.current = rendition;
@@ -573,8 +581,22 @@ export function useEpubEngine({
 
           doc.addEventListener(
             'touchend',
-            () => {
+            (ev: TouchEvent) => {
               isTouching = false;
+              if (
+                readingFlow === 'paginated' &&
+                ev.changedTouches.length === 1 &&
+                (!win.getSelection() || win.getSelection()!.isCollapsed)
+              ) {
+                const dx = ev.changedTouches[0].clientX - touchStartX;
+                const dy = ev.changedTouches[0].clientY - touchStartY;
+                if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                  callbacksRef.current.onSelect(null);
+                  if (dx < 0) void rendition.next();
+                  else void rendition.prev();
+                  return;
+                }
+              }
               scheduleSelectionEmit(320);
             },
             { passive: true },
@@ -620,6 +642,19 @@ export function useEpubEngine({
             }
 
             callbacksRef.current.onSelect(null);
+            if (readingFlow === 'paginated') {
+              const iframe = getHostIframe();
+              const width = iframe?.getBoundingClientRect().width || win.innerWidth || 1;
+              const relX = ev.clientX / width;
+              if (relX < 0.22) {
+                void rendition.prev();
+                return;
+              }
+              if (relX > 0.78) {
+                void rendition.next();
+                return;
+              }
+            }
             callbacksRef.current.onCenterTap();
           });
         });
@@ -637,6 +672,7 @@ export function useEpubEngine({
           }) => {
             if (cancelled) return;
             const cfi = location.start.cfi;
+            lastCfiRef.current = cfi;
             const pctFromLocations =
               book.locations.length() > 0 ? book.locations.percentageFromCfi(cfi) : (location.start.percentage ?? 0);
             const percentage = Math.max(0, Math.min(100, Math.round((pctFromLocations || 0) * 100)));
@@ -666,7 +702,7 @@ export function useEpubEngine({
           setToc(mapToc(nav.toc));
         }
 
-        await rendition.display(initialCfi || undefined);
+        await rendition.display(lastCfiRef.current || initialCfi || undefined);
         if (cancelled) return;
 
         attachScrollWatcher();
@@ -723,7 +759,7 @@ export function useEpubEngine({
       bookRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blob]);
+  }, [blob, readingFlow]);
 
   const nextPage = useCallback(() => {
     callbacksRef.current.onSelect(null);

@@ -4,11 +4,14 @@ export type ReaderTheme = 'paper' | 'obsidian' | 'sepia';
 
 export type FontFamilyChoice = 'serif' | 'sans';
 
+export type ReadingFlow = 'paginated' | 'scrolled';
+
 export interface TypographySettings {
   fontFamily: FontFamilyChoice;
   fontSize: number; // 16 - 24 px
   lineHeight: number; // 1.5 - 2.0
   columnWidth: number; // 62 - 75 ch
+  readingFlow: ReadingFlow;
 }
 
 export type PromptProvider = 'gemini' | 'groq';

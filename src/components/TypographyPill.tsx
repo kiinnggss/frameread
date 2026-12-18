@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
-import { Minus, Plus } from 'lucide-react';
-import type { ReaderTheme, TypographySettings } from '../types';
+import { BookOpen, Minus, Plus, ScrollText } from 'lucide-react';
+import type { ReaderTheme, ReadingFlow, TypographySettings } from '../types';
 
 interface TypographyPillProps {
   theme: ReaderTheme;
@@ -35,14 +35,17 @@ export function TypographyPill({
     onTypographyChange({ ...typography, ...patch });
   };
 
+  const readingFlow: ReadingFlow = typography.readingFlow ?? 'paginated';
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: -10, scale: 0.97 }}
+      initial={{ opacity: 0, y: -8, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -8, scale: 0.97 }}
-      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      exit={{ opacity: 0, y: -6, scale: 0.96 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      style={{ transformOrigin: 'top right' }}
       onClick={(e) => e.stopPropagation()}
-      className="glass-surface absolute right-3 top-14 z-40 w-[308px] max-w-[calc(100vw-24px)] rounded-2xl border border-paper-hairline p-4 shadow-popover"
+      className="glass-surface absolute right-3 top-14 z-40 w-[316px] max-w-[calc(100vw-24px)] rounded-2xl border border-paper-hairline p-4 shadow-popover"
     >
       {/* Theme switcher */}
       <div className="grid grid-cols-3 gap-2">
@@ -52,24 +55,23 @@ export function TypographyPill({
             type="button"
             onClick={() => onThemeChange(item.id)}
             style={{ backgroundColor: item.swatch, color: item.ink }}
-            className={`flex flex-col items-center justify-center rounded-xl border py-2.5 text-xs font-medium transition ${
+            className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl border py-2 text-xs font-medium transition ${
               theme === item.id
                 ? 'border-paper-accent ring-2 ring-paper-accentSoft'
-                : 'border-paper-hairline opacity-85 hover:opacity-100'
+                : 'border-paper-hairline opacity-90 hover:opacity-100'
             }`}
           >
             <span className="font-serif text-base leading-none">Aa</span>
-            <span className="mt-1 font-sans text-[10px] tracking-wide">{item.label}</span>
+            <span className="mt-1 font-sans text-[11px] tracking-wide">{item.label}</span>
           </button>
         ))}
       </div>
 
       {isPdf ? (
         <div className="mt-4 space-y-3.5 border-t border-paper-hairline pt-3.5">
-          {/* Mobile & desktop PDF zoom */}
           {onPdfZoomChange && (
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
                 PDF Zoom
               </span>
               <div className="flex items-center gap-2">
@@ -78,14 +80,14 @@ export function TypographyPill({
                   onClick={() => onPdfZoomChange(Math.max(0.7, Number((pdfZoom - 0.15).toFixed(2))))}
                   disabled={pdfZoom <= 0.7}
                   aria-label="Zoom out PDF"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <Minus className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onPdfZoomChange(1)}
-                  className="w-12 text-center font-mono text-xs text-paper-ink"
+                  className="w-12 text-center font-mono text-xs tabular-nums text-paper-ink"
                 >
                   {Math.round(pdfZoom * 100)}%
                 </button>
@@ -94,34 +96,33 @@ export function TypographyPill({
                   onClick={() => onPdfZoomChange(Math.min(2.4, Number((pdfZoom + 0.15).toFixed(2))))}
                   disabled={pdfZoom >= 2.4}
                   aria-label="Zoom in PDF"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
             </div>
           )}
 
-          {/* Dark-mode PDF invert toggle */}
           {onPdfDarkInvertChange && (
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-medium text-paper-ink">Night Invert in Obsidian</p>
-                <p className="font-mono text-[10px] text-paper-muted">Softens white PDF pages at night</p>
+                <p className="font-mono text-[11px] text-paper-muted">Softens white PDF pages at night</p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={pdfDarkInvert}
                 onClick={() => onPdfDarkInvertChange(!pdfDarkInvert)}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition ${
                   pdfDarkInvert
                     ? 'border-paper-accent bg-paper-accent'
                     : 'border-paper-hairline bg-paper-surface'
                 }`}
               >
                 <span
-                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
                     pdfDarkInvert ? 'translate-x-5' : 'translate-x-1'
                   }`}
                 />
@@ -131,12 +132,40 @@ export function TypographyPill({
         </div>
       ) : (
         <div className="mt-4 space-y-3.5 border-t border-paper-hairline pt-3.5">
+          {/* Reading flow toggle: Pages vs Scroll */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
+            <button
+              type="button"
+              onClick={() => update({ readingFlow: 'paginated' })}
+              className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition ${
+                readingFlow === 'paginated'
+                  ? 'bg-paper-bg text-paper-ink shadow-sm'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Pages</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => update({ readingFlow: 'scrolled' })}
+              className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition ${
+                readingFlow === 'scrolled'
+                  ? 'bg-paper-bg text-paper-ink shadow-sm'
+                  : 'text-paper-muted hover:text-paper-ink'
+              }`}
+            >
+              <ScrollText className="h-3.5 w-3.5" />
+              <span>Scroll</span>
+            </button>
+          </div>
+
           {/* Font family toggle */}
           <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-paper-hairline bg-paper-surface/70 p-1">
             <button
               type="button"
               onClick={() => update({ fontFamily: 'serif' })}
-              className={`rounded-lg py-1.5 font-serif text-sm transition ${
+              className={`min-h-[36px] rounded-lg py-1.5 font-serif text-sm transition ${
                 typography.fontFamily === 'serif'
                   ? 'bg-paper-bg text-paper-ink shadow-sm'
                   : 'text-paper-muted hover:text-paper-ink'
@@ -147,7 +176,7 @@ export function TypographyPill({
             <button
               type="button"
               onClick={() => update({ fontFamily: 'sans' })}
-              className={`rounded-lg py-1.5 font-sans text-xs font-medium transition ${
+              className={`min-h-[36px] rounded-lg py-1.5 font-sans text-xs font-medium transition ${
                 typography.fontFamily === 'sans'
                   ? 'bg-paper-bg text-paper-ink shadow-sm'
                   : 'text-paper-muted hover:text-paper-ink'
@@ -159,26 +188,26 @@ export function TypographyPill({
 
           {/* Font size 16px - 24px */}
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Size</span>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">Size</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => update({ fontSize: Math.max(16, typography.fontSize - 1) })}
                 disabled={typography.fontSize <= 16}
                 aria-label="Decrease font size"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
               >
-                <Minus className="h-3.5 w-3.5" />
+                <Minus className="h-4 w-4" />
               </button>
-              <span className="w-10 text-center font-mono text-xs">{typography.fontSize}px</span>
+              <span className="w-11 text-center font-mono text-xs tabular-nums">{typography.fontSize}px</span>
               <button
                 type="button"
                 onClick={() => update({ fontSize: Math.min(24, typography.fontSize + 1) })}
                 disabled={typography.fontSize >= 24}
                 aria-label="Increase font size"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-paper-hairline text-paper-ink transition hover:border-paper-accent disabled:opacity-40"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -186,8 +215,8 @@ export function TypographyPill({
           {/* Line height 1.5 - 2.0 */}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Leading</span>
-              <span className="font-mono text-[11px] text-paper-ink">{typography.lineHeight.toFixed(2)}</span>
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">Line spacing</span>
+              <span className="font-mono text-xs tabular-nums text-paper-ink">{typography.lineHeight.toFixed(2)}</span>
             </div>
             <input
               type="range"
@@ -196,6 +225,7 @@ export function TypographyPill({
               step={0.05}
               value={typography.lineHeight}
               onChange={(e) => update({ lineHeight: Number(e.target.value) })}
+              aria-label="Line spacing"
               className="fr-slider w-full"
             />
           </div>
@@ -203,8 +233,8 @@ export function TypographyPill({
           {/* Column width 62ch - 75ch */}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-paper-muted">Measure</span>
-              <span className="font-mono text-[11px] text-paper-ink">{typography.columnWidth}ch</span>
+              <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">Line width</span>
+              <span className="font-mono text-xs tabular-nums text-paper-ink">{typography.columnWidth}ch</span>
             </div>
             <input
               type="range"
@@ -213,6 +243,7 @@ export function TypographyPill({
               step={1}
               value={typography.columnWidth}
               onChange={(e) => update({ columnWidth: Number(e.target.value) })}
+              aria-label="Line width"
               className="fr-slider w-full"
             />
           </div>

@@ -3,14 +3,13 @@
 import { clientsClaim } from 'workbox-core';
 import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
+import { CacheFirst } from 'workbox-strategies';
+import { DB_NAME, DB_VERSION, upgradeFrameReadDb } from './storage/dbSchema';
 
 declare let self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-const DB_NAME = 'frameread-db';
-const DB_VERSION = 2;
 const SHARED_INBOX_STORE = 'sharedInbox';
 
 self.skipWaiting();
@@ -18,21 +17,6 @@ clientsClaim();
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
-
-// Cache Google Fonts stylesheets and font files for crisp offline typography
-registerRoute(
-  ({ url }) => url.origin === 'https://fonts.googleapis.com',
-  new StaleWhileRevalidate({
-    cacheName: 'frameread-google-fonts-css',
-  }),
-);
-
-registerRoute(
-  ({ url }) => url.origin === 'https://fonts.gstatic.com',
-  new CacheFirst({
-    cacheName: 'frameread-google-fonts-webfonts',
-  }),
-);
 
 // Lazy-cache streamed audiobook mood loops on first play for offline listening
 registerRoute(
@@ -46,49 +30,7 @@ function openFrameReadDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
-      const db = request.result;
-      const storeNames = [
-        'books',
-        'bookFiles',
-        'highlights',
-        'savedWords',
-        'pinnedScenes',
-        'dictionaryCache',
-        'handles',
-        'sharedInbox',
-        'settings',
-        'storyBibles',
-        'storyEntities',
-      ];
-      const keyPaths: Record<string, string> = {
-        books: 'id',
-        bookFiles: 'bookId',
-        highlights: 'id',
-        savedWords: 'id',
-        pinnedScenes: 'id',
-        dictionaryCache: 'lookupWord',
-        handles: 'id',
-        sharedInbox: 'id',
-        settings: 'id',
-        storyBibles: 'bookId',
-        storyEntities: 'id',
-      };
-      for (const name of storeNames) {
-        if (!db.objectStoreNames.contains(name)) {
-          const store = db.createObjectStore(name, { keyPath: keyPaths[name] });
-          if (name === 'books') {
-            store.createIndex('by-signature', 'signature', { unique: false });
-            store.createIndex('by-lastOpenedAt', 'lastOpenedAt', { unique: false });
-          } else if (
-            name === 'highlights' ||
-            name === 'savedWords' ||
-            name === 'pinnedScenes' ||
-            name === 'storyEntities'
-          ) {
-            store.createIndex('by-bookId', 'bookId', { unique: false });
-          }
-        }
-      }
+      upgradeFrameReadDb(request.result);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
