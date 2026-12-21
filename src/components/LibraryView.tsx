@@ -24,6 +24,7 @@ import {
   useScrollProgress,
 } from '../hooks/useStudioMotion';
 import { isDirectoryPickerSupported } from '../services/filePipeline';
+import { loadReadingStreak, setDailyGoalMinutes } from '../services/readingAidService';
 import type { BookRecord, FolderPermissionState, ReaderTheme } from '../types';
 
 interface LibraryViewProps {
@@ -111,6 +112,7 @@ export function LibraryView({
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'epub' | 'pdf'>('all');
   const [sortBy, setSortBy] = useState<'recent' | 'title'>('recent');
+  const [streak, setStreak] = useState(() => loadReadingStreak());
 
   const canPickFolder = isDirectoryPickerSupported();
   const continueBook = books.find((b) => b.lastOpenedAt !== null) ?? books[0] ?? null;
@@ -480,6 +482,19 @@ export function LibraryView({
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextGoal = streak.dailyGoalMinutes === 5 ? 10 : streak.dailyGoalMinutes === 10 ? 15 : 5;
+                  setStreak(setDailyGoalMinutes(nextGoal));
+                }}
+                title="Tap to change daily reading goal"
+                className="inline-flex min-h-[38px] items-center rounded-full border border-paper-hairline bg-paper-bg px-3 py-1.5 font-mono text-[11px] tabular-nums text-paper-muted transition hover:border-paper-accent hover:text-paper-ink"
+              >
+                {streak.currentStreak > 0 ? `${streak.currentStreak}d · ` : ''}
+                {Math.round(streak.todayMinutes)}/{streak.dailyGoalMinutes}m today
+              </button>
+
               {canPickFolder && !linkedFolderName && (
                 <button
                   type="button"

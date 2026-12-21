@@ -142,9 +142,9 @@ export function DictionaryPopover({
       ref={cardRef}
       role="dialog"
       aria-label="Word definition"
-      initial={{ opacity: 0, y: coords.dockBottom ? 20 : coords.flipped ? -8 : 8, scale: coords.dockBottom ? 1 : 0.96 }}
+      initial={{ opacity: 0, y: coords.dockBottom ? 20 : coords.flipped ? -8 : 8, scale: coords.dockBottom ? 1 : 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: coords.dockBottom ? 16 : coords.flipped ? -6 : 6, scale: coords.dockBottom ? 1 : 0.96 }}
+      exit={{ opacity: 0, y: coords.dockBottom ? 16 : coords.flipped ? -6 : 6, scale: coords.dockBottom ? 1 : 0.95 }}
       transition={{ duration: 0.16, ease: 'easeOut' }}
       style={
         coords.dockBottom
@@ -163,6 +163,7 @@ export function DictionaryPopover({
               left: `${coords.left}px`,
               top: `${coords.top}px`,
               width: `min(368px, calc(100vw - 24px))`,
+              transformOrigin: `${coords.caretX}px ${coords.flipped ? 'top' : 'bottom'}`,
               zIndex: 55,
             }
       }

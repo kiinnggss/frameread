@@ -60,6 +60,9 @@ interface AudiobookPlayerBarProps {
   initialPrefs?: AudiobookPreferences;
   startTarget?: AudiobookStartTarget | null;
   onRequestSyncToPage?: () => { chapterArrayIdx: number; blockIdx: number } | null;
+  onActiveBlockChange?: (
+    info: { chapterIndex: number; blockIdx: number; text: string; isPlaying: boolean } | null,
+  ) => void;
   onSavePrefs?: (patch: Partial<AudiobookPreferences>) => void;
   onOpenSettings?: () => void;
   onClose: () => void;
@@ -82,6 +85,7 @@ export function AudiobookPlayerBar({
   initialPrefs,
   startTarget,
   onRequestSyncToPage,
+  onActiveBlockChange,
   onSavePrefs,
   onOpenSettings,
   onClose,
@@ -195,6 +199,27 @@ export function AudiobookPlayerBar({
   const currentBlockText = blocks[blockIdx] ?? '';
   const progressPct =
     blocks.length <= 1 ? 0 : Math.round((blockIdx / (blocks.length - 1)) * 100);
+
+  // Emit active spoken block for read-along highlighting in the reader
+  useEffect(() => {
+    if (!onActiveBlockChange) return;
+    if (!activeChapter || !currentBlockText) {
+      onActiveBlockChange(null);
+      return;
+    }
+    onActiveBlockChange({
+      chapterIndex: activeChapter.index,
+      blockIdx,
+      text: currentBlockText,
+      isPlaying,
+    });
+  }, [activeChapter, blockIdx, currentBlockText, isPlaying, onActiveBlockChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveBlockChange?.(null);
+    };
+  }, [onActiveBlockChange]);
 
   // Keep baseline mood synced if World Bible arrives after opening player
   useEffect(() => {

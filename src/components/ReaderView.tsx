@@ -7,11 +7,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Headphones,
+  History,
   List,
   Loader2,
   MoreVertical,
   ScanEye,
   Search,
+  Timer,
   Type,
   X,
   ZoomIn,
@@ -24,10 +26,17 @@ import { useReaderOverlayHistory } from '../hooks/useReaderOverlays';
 import {
   deepAnalyzeEntityFromBook,
   findStoryEntityByText,
+  getCachedBookChapters,
   indexBookStoryBibleUpTo,
   renderStoryEntityVisual,
 } from '../services/storyBibleService';
 import { findNarrationPositionForText } from '../services/audiobookService';
+import {
+  estimateChapterMinutesRemaining,
+  generateSpoilerSafeRecap,
+  recordReadingMinutes,
+  simplifyPassage,
+} from '../services/readingAidService';
 import { inferBookWorldCue } from '../services/visualizerService';
 import { updateBookProgress } from '../storage/bookStore';
 import type {
@@ -41,17 +50,22 @@ import type {
   StoryEntityRecord,
   TocItem,
   TypographySettings,
+  RecapResult,
+  SimplifyResult,
 } from '../types';
 import {
   AudiobookPlayerBar,
   NARRATION_BLOCK_CHARS,
   type AudiobookStartTarget,
 } from './AudiobookPlayerBar';
+import { BeatReaderView } from './BeatReaderView';
 import { CompanionDrawer, type CompanionTab } from './CompanionDrawer';
 import { DictionaryPopover } from './DictionaryPopover';
 import { EntityXRaySheet } from './EntityXRaySheet';
 import { PdfScrollViewer, type PdfScrollViewerHandle } from './PdfScrollViewer';
+import { RecapSheet } from './RecapSheet';
 import { SelectionPill } from './SelectionPill';
+import { SimplifySheet } from './SimplifySheet';
 import { TypographyPill } from './TypographyPill';
 import { VisualizeSceneSheet } from './VisualizeSceneSheet';
 
@@ -134,6 +148,17 @@ export function ReaderView({
   const [deepAnalyzing, setDeepAnalyzing] = useState(false);
   const [deepStatusText, setDeepStatusText] = useState<string | null>(null);
 
+  // Reading aids: Recap, Plain-English Simplify, and Reading Sprint timer
+  const [showRecap, setShowRecap] = useState(false);
+  const [recapLoading, setRecapLoading] = useState(false);
+  const [recapResult, setRecapResult] = useState<RecapResult | null>(null);
+  const [simplifyExcerpt, setSimplifyExcerpt] = useState<string | null>(null);
+  const [simplifyLoading, setSimplifyLoading] = useState(false);
+  const [simplifyResult, setSimplifyResult] = useState<SimplifyResult | null>(null);
+  const [sprintGoalMin, setSprintGoalMin] = useState<5 | 10 | 15>(5);
+  const [sprintSecondsLeft, setSprintSecondsLeft] = useState<number | null>(null);
+  const [sprintRunning, setSprintRunning] = useState(false);
+
   const lastSelectionRef = useRef<SelectionContext | null>(null);
   const headerControlsRef = useRef<HTMLDivElement | null>(null);
 
@@ -162,6 +187,8 @@ export function ReaderView({
       showToc ||
       showSearch ||
       showTypography ||
+      showRecap ||
+      simplifyExcerpt ||
       selection,
   );
 
@@ -173,6 +200,8 @@ export function ReaderView({
     setShowSearch(false);
     setShowTypography(false);
     setShowMoreMenu(false);
+    setShowRecap(false);
+    setSimplifyExcerpt(null);
     setSelection(null);
   }, []);
 
@@ -597,6 +626,106 @@ export function ReaderView({
     return Math.max(1, Math.round((totalWords * remainingRatio) / 220));
   }, [totalWords, percentage]);
 
+  const chapterMinutesLeft = useMemo(() => {
+    const activeCh =
+      bookChapters.find((c) => c.index === currentChapter) ??
+      bookChapters[Math.max(0, Math.min(bookChapters.length - 1, currentChapter))];
+    return estimateChapterMinutesRemaining(activeCh?.text, displayedPage, displayedTotal);
+  }, [bookChapters, currentChapter, displayedPage, displayedTotal]);
+
+  // Reading sprint countdown timer & daily streak logging
+  useEffect(() => {
+    if (!sprintRunning || sprintSecondsLeft === null) return;
+    if (sprintSecondsLeft <= 0) {
+      setSprintRunning(false);
+      setSprintSecondsLeft(null);
+      const updated = recordReadingMinutes(sprintGoalMin, true);
+      setBookmarkToast(
+        `${sprintGoalMin}m sprint done · ${updated.currentStreak} day streak`,
+      );
+      window.setTimeout(() => setBookmarkToast(null), 3200);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setSprintSecondsLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sprintRunning, sprintSecondsLeft, sprintGoalMin]);
+
+  const handleToggleSprint = useCallback(() => {
+    if (sprintSecondsLeft === null) {
+      setSprintSecondsLeft(sprintGoalMin * 60);
+      setSprintRunning(true);
+      setBookmarkToast(`${sprintGoalMin}-minute reading sprint started`);
+      window.setTimeout(() => setBookmarkToast(null), 2000);
+      return;
+    }
+    setSprintRunning((r) => !r);
+  }, [sprintGoalMin, sprintSecondsLeft]);
+
+  const handleOpenRecap = useCallback(
+    async (forceRefresh = false) => {
+      setShowMoreMenu(false);
+      setShowRecap(true);
+      setRecapLoading(true);
+      try {
+        const chapters =
+          chaptersRef.current.length > 0
+            ? chaptersRef.current
+            : blob
+              ? await getCachedBookChapters(book.id, blob, book.format)
+              : [];
+        const res = await generateSpoilerSafeRecap({
+          bookId: book.id,
+          bookTitle: book.title,
+          chapters,
+          upToChapter: currentChapter,
+          promptProvider,
+          promptApiKey,
+          forceRefresh,
+        });
+        setRecapResult(res);
+      } finally {
+        setRecapLoading(false);
+      }
+    },
+    [blob, book, chaptersRef, currentChapter, promptProvider, promptApiKey],
+  );
+
+  const handleSimplifySelection = useCallback(
+    async (ctx: SelectionContext) => {
+      setSelection(null);
+      setSimplifyExcerpt(ctx.text);
+      setSimplifyResult(null);
+      setSimplifyLoading(true);
+      try {
+        const res = await simplifyPassage({
+          passage: ctx.text,
+          surroundingContext: ctx.sentence,
+          bookTitle: book.title,
+          promptProvider,
+          promptApiKey,
+        });
+        setSimplifyResult(res);
+      } finally {
+        setSimplifyLoading(false);
+      }
+    },
+    [book.title, promptProvider, promptApiKey],
+  );
+
+  const handleActiveAudioBlock = useCallback(
+    (info: { chapterIndex: number; blockIdx: number; text: string; isPlaying: boolean } | null) => {
+      if (book.format !== 'epub') return;
+      if (!info || !info.isPlaying) {
+        epub.highlightSpokenBlock(null);
+        return;
+      }
+      epub.highlightSpokenBlock(info.text);
+    },
+    [book.format, epub],
+  );
+
   const handleJumpToHighlight = useCallback(
     (hl: HighlightRecord) => {
       if (book.format === 'epub' && hl.cfiRange) {
@@ -815,6 +944,43 @@ export function ReaderView({
 
                         <button
                           type="button"
+                          onClick={() => void handleOpenRecap(false)}
+                          className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <History className="h-4 w-4 text-paper-accent" />
+                            <span>Catch me up (Recap)</span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            handleToggleSprint();
+                          }}
+                          className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-paper-ink transition hover:bg-paper-surface"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <Timer className="h-4 w-4 text-paper-accent" />
+                            <span>
+                              {sprintSecondsLeft === null
+                                ? `Start ${sprintGoalMin}m Sprint`
+                                : sprintRunning
+                                  ? 'Pause Sprint'
+                                  : 'Resume Sprint'}
+                            </span>
+                          </span>
+                          {sprintSecondsLeft !== null && (
+                            <span className="font-mono text-[11px] tabular-nums text-paper-accent">
+                              {Math.floor(sprintSecondsLeft / 60)}:
+                              {String(sprintSecondsLeft % 60).padStart(2, '0')}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => {
                             onXrayEnabledChange(!xrayEnabled);
                             setShowMoreMenu(false);
@@ -881,13 +1047,31 @@ export function ReaderView({
         )}
 
         {book.format === 'epub' ? (
-          <div
-            className={`fr-reader-surface relative flex h-full w-full items-center justify-center ${
-              isPaginatedEpub ? 'pt-14 pb-16' : ''
-            }`}
-          >
-            <div ref={epubContainerRef} className="h-full w-full max-w-4xl" />
-          </div>
+          <>
+            {typography.beatMode && (
+              <div className="relative z-10 h-full w-full">
+                <BeatReaderView
+                  chapters={bookChapters}
+                  currentChapter={currentChapter}
+                  typography={typography}
+                  onChangeChapter={(spineIdx) => {
+                    setCurrentChapter(spineIdx);
+                    const tocMatch = epub.toc[spineIdx];
+                    if (tocMatch?.href) epub.goToTarget(tocMatch.href);
+                  }}
+                  onListenFromText={(text) => handleListenFromText(text)}
+                  onExitBeatMode={() => onTypographyChange({ ...typography, beatMode: false })}
+                />
+              </div>
+            )}
+            <div
+              className={`fr-reader-surface relative flex h-full w-full items-center justify-center ${
+                isPaginatedEpub ? 'pt-14 pb-16' : ''
+              } ${typography.beatMode ? 'hidden' : ''}`}
+            >
+              <div ref={epubContainerRef} className="h-full w-full max-w-4xl" />
+            </div>
+          </>
         ) : (
           <PdfScrollViewer
             ref={pdfViewerRef}
@@ -965,11 +1149,39 @@ export function ReaderView({
                         : chapterLabel || (isPaginatedEpub ? 'Pages' : 'Scroll')}
                   </span>
                   <span className="shrink-0">
-                    {remainingMinutes !== null ? `~${remainingMinutes}m left · ` : ''}
+                    {chapterMinutesLeft !== null
+                      ? `~${chapterMinutesLeft}m in ch · `
+                      : remainingMinutes !== null
+                        ? `~${remainingMinutes}m left · `
+                        : ''}
                     {percentage}%
                   </span>
                 </div>
               </div>
+
+              {sprintSecondsLeft !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (sprintRunning) {
+                      setSprintRunning(false);
+                    } else {
+                      const nextGoal = sprintGoalMin === 5 ? 10 : sprintGoalMin === 10 ? 15 : 5;
+                      setSprintGoalMin(nextGoal);
+                      setSprintSecondsLeft(nextGoal * 60);
+                      setSprintRunning(true);
+                    }
+                  }}
+                  title={sprintRunning ? 'Tap to pause sprint' : 'Tap to cycle 5m/10m/15m sprint'}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-paper-accent/50 bg-paper-accentSoft px-2.5 font-mono text-[11px] font-medium tabular-nums text-paper-ink"
+                >
+                  <Timer className="h-3.5 w-3.5 text-paper-accent" />
+                  <span>
+                    {Math.floor(sprintSecondsLeft / 60)}:
+                    {String(sprintSecondsLeft % 60).padStart(2, '0')}
+                  </span>
+                </button>
+              )}
 
               {book.format === 'pdf' && (
                 <div className="flex items-center gap-1">
@@ -1042,6 +1254,7 @@ export function ReaderView({
             initialPrefs={audiobookPrefs}
             startTarget={audioStartTarget}
             onRequestSyncToPage={resolveCurrentVisibleNarrationPos}
+            onActiveBlockChange={handleActiveAudioBlock}
             onSavePrefs={onAudiobookPrefsChange}
             onOpenSettings={onOpenSettings}
             onClose={() => setShowAudiobook(false)}
@@ -1084,6 +1297,7 @@ export function ReaderView({
               setVisualizeExcerpt(selection.text);
               setSelection(null);
             }}
+            onSimplify={() => void handleSimplifySelection(selection)}
             onHighlight={(color, note) => void handleHighlightSelection(color, note)}
             onListenFromHere={() => handleListenFromText(selection.sentence || selection.text)}
             onDismiss={() => {
@@ -1199,7 +1413,7 @@ export function ReaderView({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Find word or phrase in book..."
                     autoFocus
-                    className="min-h-[40px] flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 text-xs text-paper-ink outline-none focus:border-paper-accent"
+                    className="min-h-[40px] flex-1 rounded-xl border border-paper-hairline bg-paper-surface/60 px-3 py-2 text-xs text-paper-ink focus:border-paper-accent"
                   />
                   <button
                     type="submit"
@@ -1302,6 +1516,33 @@ export function ReaderView({
               </div>
             </motion.aside>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Spoiler-safe "Previously on..." Recap Sheet */}
+      <AnimatePresence>
+        {showRecap && (
+          <RecapSheet
+            bookTitle={book.title}
+            chapterLabel={chapterLabel}
+            loading={recapLoading}
+            recap={recapResult}
+            onRefresh={() => void handleOpenRecap(true)}
+            onClose={() => closeOverlayCleanly(() => setShowRecap(false))}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Plain-English Passage Simplifier Sheet */}
+      <AnimatePresence>
+        {simplifyExcerpt && (
+          <SimplifySheet
+            passage={simplifyExcerpt}
+            loading={simplifyLoading}
+            result={simplifyResult}
+            onListenFromHere={() => handleListenFromText(simplifyExcerpt)}
+            onClose={() => closeOverlayCleanly(() => setSimplifyExcerpt(null))}
+          />
         )}
       </AnimatePresence>
 

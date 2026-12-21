@@ -193,7 +193,130 @@ function injectEditorialStyles(doc: Document, theme: ReaderTheme, typography: Ty
     .fr-entity-link:hover {
       background-color: ${palette.selectionBg};
     }
+    b.fr-bionic {
+      font-weight: 700 !important;
+      letter-spacing: -0.005em;
+    }
+    body.fr-spotlight-active p,
+    body.fr-spotlight-active li,
+    body.fr-spotlight-active blockquote {
+      opacity: 0.34;
+      transition: opacity 180ms ease, border-color 180ms ease, padding-left 180ms ease;
+    }
+    body.fr-spotlight-active .fr-p-focused {
+      opacity: 1 !important;
+      border-left: 2px solid ${palette.accent};
+      padding-left: 10px;
+    }
+    .fr-readalong-active {
+      background-color: ${palette.selectionBg} !important;
+      border-radius: 6px;
+      box-shadow: 0 0 0 4px ${palette.selectionBg};
+      transition: background-color 220ms ease;
+    }
   `;
+}
+
+function clearBionicReading(doc: Document): void {
+  const nodes = Array.from(doc.querySelectorAll('b.fr-bionic'));
+  for (const b of nodes) {
+    const parent = b.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(doc.createTextNode(b.textContent || ''), b);
+    parent.normalize();
+  }
+}
+
+function applyBionicReading(doc: Document, enabled: boolean): void {
+  if (!doc.body) return;
+  clearBionicReading(doc);
+  if (!enabled) return;
+
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      const tag = parent.tagName;
+      if (
+        tag === 'SCRIPT' ||
+        tag === 'STYLE' ||
+        tag === 'CODE' ||
+        tag === 'PRE' ||
+        tag === 'B' ||
+        tag === 'STRONG' ||
+        parent.classList.contains('fr-bionic')
+      ) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (!node.nodeValue || !/[a-zA-Z]{3,}/.test(node.nodeValue)) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  const textNodes: Text[] = [];
+  let n: Node | null;
+  while ((n = walker.nextNode())) {
+    textNodes.push(n as Text);
+  }
+
+  for (const textNode of textNodes) {
+    const val = textNode.nodeValue || '';
+    const tokens = val.split(/(\s+)/);
+    const frag = doc.createDocumentFragment();
+    let changed = false;
+
+    for (const token of tokens) {
+      const match = token.match(/^([^a-zA-Z]*)([a-zA-Z]{3,})([^a-zA-Z]*)$/);
+      if (!match) {
+        frag.appendChild(doc.createTextNode(token));
+        continue;
+      }
+      changed = true;
+      const [, lead, word, trail] = match;
+      const splitAt = Math.max(1, Math.ceil(word.length * 0.42));
+      if (lead) frag.appendChild(doc.createTextNode(lead));
+      const b = doc.createElement('b');
+      b.className = 'fr-bionic';
+      b.textContent = word.slice(0, splitAt);
+      frag.appendChild(b);
+      frag.appendChild(doc.createTextNode(word.slice(splitAt) + trail));
+    }
+
+    if (changed) {
+      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+  }
+}
+
+function applyParagraphSpotlight(doc: Document, enabled: boolean): void {
+  if (!doc.body) return;
+  if (!enabled) {
+    doc.body.classList.remove('fr-spotlight-active');
+    doc.querySelectorAll('.fr-p-focused').forEach((el) => el.classList.remove('fr-p-focused'));
+    return;
+  }
+
+  doc.body.classList.add('fr-spotlight-active');
+  if (!doc.querySelector('.fr-p-focused')) {
+    const first = Array.from(doc.querySelectorAll('p, blockquote, li')).find(
+      (el) => (el.textContent || '').trim().length > 20,
+    );
+    first?.classList.add('fr-p-focused');
+  }
+
+  if (!doc.body.dataset.frSpotlightBound) {
+    doc.body.dataset.frSpotlightBound = '1';
+    doc.addEventListener('click', (ev: MouseEvent) => {
+      if (!doc.body.classList.contains('fr-spotlight-active')) return;
+      const target = ev.target as Element | null;
+      const block = target?.closest('p, blockquote, li');
+      if (!block) return;
+      doc.querySelectorAll('.fr-p-focused').forEach((el) => el.classList.remove('fr-p-focused'));
+      block.classList.add('fr-p-focused');
+    });
+  }
 }
 
 function escapeRegExp(str: string): string {
@@ -345,6 +468,8 @@ export function useEpubEngine({
     for (const c of list) {
       if (c?.document) {
         injectEditorialStyles(c.document, themeRef.current, typographyRef.current);
+        applyBionicReading(c.document, Boolean(typographyRef.current.bionicReading));
+        applyParagraphSpotlight(c.document, Boolean(typographyRef.current.paragraphSpotlight));
       }
     }
   }, []);
@@ -360,7 +485,9 @@ export function useEpubEngine({
         : [];
     for (const c of list) {
       if (c?.document) {
+        clearBionicReading(c.document);
         annotateEntitiesInDocument(c.document, entitiesRef.current, xrayEnabledRef.current);
+        applyBionicReading(c.document, Boolean(typographyRef.current.bionicReading));
       }
     }
   }, []);
@@ -478,6 +605,8 @@ export function useEpubEngine({
           const win = contents.window;
           injectEditorialStyles(doc, themeRef.current, typographyRef.current);
           annotateEntitiesInDocument(doc, entitiesRef.current, xrayEnabledRef.current);
+          applyBionicReading(doc, Boolean(typographyRef.current.bionicReading));
+          applyParagraphSpotlight(doc, Boolean(typographyRef.current.paragraphSpotlight));
 
           let isTouching = false;
           let touchStartX = 0;
@@ -894,6 +1023,72 @@ export function useEpubEngine({
     return '';
   }, []);
 
+  const highlightSpokenBlock = useCallback((snippet: string | null) => {
+    const rendition = renditionRef.current;
+    if (!rendition) return;
+    try {
+      const rawContents = rendition.getContents() as unknown;
+      const list: Contents[] = Array.isArray(rawContents)
+        ? (rawContents as Contents[])
+        : rawContents
+          ? [rawContents as Contents]
+          : [];
+
+      for (const c of list) {
+        c?.document?.querySelectorAll('.fr-readalong-active').forEach((el) => {
+          el.classList.remove('fr-readalong-active');
+        });
+      }
+
+      if (!snippet || snippet.trim().length < 16) return;
+      const normSnippet = snippet.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+      const probe = normSnippet.slice(0, 64);
+      const words = normSnippet.split(' ').filter((w) => w.length >= 4).slice(0, 10);
+
+      for (const c of list) {
+        const doc = c?.document;
+        if (!doc) continue;
+        const blocks = Array.from(doc.querySelectorAll('p, blockquote, li'));
+        let bestEl: Element | null = null;
+        let bestScore = 0;
+
+        for (const el of blocks) {
+          const text = (el.textContent || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+          if (text.length < 16) continue;
+          if (probe.length >= 20 && text.includes(probe)) {
+            bestEl = el;
+            bestScore = 100;
+            break;
+          }
+          let score = 0;
+          for (const w of words) {
+            if (text.includes(w)) score += 1;
+          }
+          if (score > bestScore && score >= Math.min(3, words.length)) {
+            bestScore = score;
+            bestEl = el;
+          }
+        }
+
+        if (bestEl) {
+          bestEl.classList.add('fr-readalong-active');
+          if (doc.body.classList.contains('fr-spotlight-active')) {
+            doc.querySelectorAll('.fr-p-focused').forEach((el) => el.classList.remove('fr-p-focused'));
+            bestEl.classList.add('fr-p-focused');
+          }
+          try {
+            bestEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } catch {
+            // Ignore scroll errors
+          }
+          return;
+        }
+      }
+    } catch {
+      // Ignore cross-frame/detached errors
+    }
+  }, []);
+
   return {
     isReady,
     error,
@@ -905,6 +1100,7 @@ export function useEpubEngine({
     goToPercentage,
     clearSelection,
     getVisibleTextSnippet,
+    highlightSpokenBlock,
     searchBook,
   };
 }
