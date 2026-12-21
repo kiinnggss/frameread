@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Copy, Headphones, Highlighter, MessageSquarePlus, Sparkles, X } from 'lucide-react';
+import { BookOpenText, Check, Copy, Headphones, Highlighter, MessageSquarePlus, Sparkles, X } from 'lucide-react';
 import type { HighlightRecord, SelectionContext } from '../types';
 
 interface SelectionPillProps {
   selection: SelectionContext;
   onVisualize: () => void;
+  onSimplify?: () => void;
   onHighlight: (color: HighlightRecord['color'], note?: string) => void;
   onListenFromHere?: () => void;
   onDismiss: () => void;
@@ -25,6 +26,7 @@ function isMobileTouchViewport(): boolean {
 export function SelectionPill({
   selection,
   onVisualize,
+  onSimplify,
   onHighlight,
   onListenFromHere,
   onDismiss,
@@ -71,7 +73,7 @@ export function SelectionPill({
               onChange={(e) => setNote(e.target.value)}
               placeholder="Add a note to this highlight..."
               autoFocus
-              className="min-h-[40px] flex-1 rounded-xl border border-paper-hairline bg-paper-bg/90 px-3 py-2 text-xs text-paper-ink outline-none focus:border-paper-accent"
+              className="min-h-[40px] flex-1 rounded-xl border border-paper-hairline bg-paper-bg/90 px-3 py-2 text-xs text-paper-ink focus:border-paper-accent"
             />
             <button
               type="submit"
@@ -91,6 +93,18 @@ export function SelectionPill({
             <Sparkles className="h-3.5 w-3.5" />
             <span>Visualize</span>
           </button>
+
+          {onSimplify && (
+            <button
+              type="button"
+              onClick={onSimplify}
+              aria-label="Explain passage in plain English"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/85 px-3 text-xs font-medium text-paper-ink transition active:scale-[0.98]"
+            >
+              <BookOpenText className="h-3.5 w-3.5 text-paper-accent" />
+              <span>Explain</span>
+            </button>
+          )}
 
           {onListenFromHere && (
             <button
@@ -168,7 +182,7 @@ export function SelectionPill({
   }
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-  const pillWidth = 400;
+  const pillWidth = 460;
   const margin = 12;
 
   const centerX = selection.rect.left + selection.rect.width / 2;
@@ -201,6 +215,18 @@ export function SelectionPill({
           <Sparkles className="h-3.5 w-3.5" />
           <span>Visualize</span>
         </button>
+
+        {onSimplify && (
+          <button
+            type="button"
+            onClick={onSimplify}
+            aria-label="Explain passage in plain English"
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-paper-hairline bg-paper-bg/80 px-2.5 py-1.5 text-xs font-medium text-paper-ink transition hover:border-paper-accent"
+          >
+            <BookOpenText className="h-3.5 w-3.5 text-paper-accent" />
+            <span>Explain</span>
+          </button>
+        )}
 
         {onListenFromHere && (
           <button
@@ -282,7 +308,7 @@ export function SelectionPill({
             onChange={(e) => setNote(e.target.value)}
             placeholder="Add a note..."
             autoFocus
-            className="flex-1 rounded-xl border border-paper-hairline bg-paper-bg/85 px-2.5 py-1.5 text-xs text-paper-ink outline-none focus:border-paper-accent"
+            className="flex-1 rounded-xl border border-paper-hairline bg-paper-bg/85 px-2.5 py-1.5 text-xs text-paper-ink focus:border-paper-accent"
           />
           <button
             type="submit"

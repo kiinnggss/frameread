@@ -12,6 +12,33 @@ export interface TypographySettings {
   lineHeight: number; // 1.5 - 2.0
   columnWidth: number; // 62 - 75 ch
   readingFlow: ReadingFlow;
+  bionicReading?: boolean;
+  paragraphSpotlight?: boolean;
+  beatMode?: boolean;
+}
+
+export interface ReadingStreakState {
+  currentStreak: number;
+  longestStreak: number;
+  lastReadDate: string | null; // YYYY-MM-DD local date
+  todayMinutes: number;
+  dailyGoalMinutes: number;
+  totalSprintsCompleted: number;
+}
+
+export interface RecapResult {
+  bookId: string;
+  upToChapter: number;
+  bullets: string[];
+  lastSceneLine: string;
+  source: 'ai' | 'offline';
+  createdAt: number;
+}
+
+export interface SimplifyResult {
+  plainEnglish: string;
+  subtext: string;
+  source: 'ai' | 'offline';
 }
 
 export type PromptProvider = 'gemini' | 'groq';

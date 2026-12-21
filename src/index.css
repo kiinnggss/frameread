@@ -83,6 +83,24 @@ body,
   outline-offset: 2px;
 }
 
+a,
+button {
+  text-underline-offset: 0.2em;
+}
+
+sup {
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+  top: -0.5em;
+}
+
+/* Hairline + faint top-edge highlight elevation for dark surfaces */
+.fr-dark-card {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 /* Editorial thin scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -238,25 +256,9 @@ input[type='range'].fr-slider::-moz-range-thumb {
   overflow: hidden;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .fr-spotlight-card::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    border-radius: inherit;
-    opacity: 0;
-    transition: opacity 220ms ease;
-    background: radial-gradient(
-      260px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-      rgba(232, 202, 104, 0.14),
-      transparent 68%
-    );
-  }
-
-  .fr-spotlight-card:hover::before {
-    opacity: 1;
-  }
+[data-theme='obsidian'] .glass-surface,
+[data-theme='obsidian'] .fr-spotlight-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -270,8 +272,7 @@ input[type='range'].fr-slider::-moz-range-thumb {
   }
 
   .fr-tilt-card,
-  .fr-tilt-card::after,
-  .fr-spotlight-card::before {
+  .fr-tilt-card::after {
     transform: none !important;
     opacity: 0 !important;
   }

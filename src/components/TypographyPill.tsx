@@ -247,6 +247,56 @@ export function TypographyPill({
               className="fr-slider w-full"
             />
           </div>
+
+          {/* Focus reading aids */}
+          <div className="space-y-2 border-t border-paper-hairline pt-3">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-paper-muted">
+              Focus reading
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                aria-pressed={Boolean(typography.bionicReading)}
+                onClick={() => update({ bionicReading: !typography.bionicReading })}
+                className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
+                  typography.bionicReading
+                    ? 'border-paper-accent bg-paper-accentSoft text-paper-ink'
+                    : 'border-paper-hairline text-paper-muted hover:text-paper-ink'
+                }`}
+              >
+                Bionic
+              </button>
+              <button
+                type="button"
+                aria-pressed={Boolean(typography.paragraphSpotlight)}
+                onClick={() =>
+                  update({
+                    paragraphSpotlight: !typography.paragraphSpotlight,
+                    beatMode: false,
+                  })
+                }
+                className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
+                  typography.paragraphSpotlight && !typography.beatMode
+                    ? 'border-paper-accent bg-paper-accentSoft text-paper-ink'
+                    : 'border-paper-hairline text-paper-muted hover:text-paper-ink'
+                }`}
+              >
+                Ruler
+              </button>
+              <button
+                type="button"
+                aria-pressed={Boolean(typography.beatMode)}
+                onClick={() => update({ beatMode: !typography.beatMode })}
+                className={`min-h-[36px] rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
+                  typography.beatMode
+                    ? 'border-paper-accent bg-paper-accentSoft text-paper-ink'
+                    : 'border-paper-hairline text-paper-muted hover:text-paper-ink'
+                }`}
+              >
+                Beats
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </motion.div>
